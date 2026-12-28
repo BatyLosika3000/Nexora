@@ -10,6 +10,22 @@ Local Android–Windows integration. No cloud account, paid relay or subscriptio
 - Custom animated top panel, notification history and media controls, monitor and appearance settings.
 - Russian and English UI.
 
+## Screenshots
+
+<p align="center">
+  <img src="docs/screenshots/windows-main.webp" alt="Nexora Windows main window, notification history and quick reply" width="650">
+</p>
+
+**Top panel — file transfers and media controls**
+
+![Archive preparation, media player, Wi-Fi receive progress and received file](docs/screenshots/panel-expanded.webp)
+
+**Compact states**
+
+![Success indicator, notification counter and compact media controls](docs/screenshots/panel-compact.webp)
+
+The main window is an actual screenshot from Windows 1.1.24. Panel images are edited presentations based on actual screenshots, with desktop wallpaper replaced, UI enlarged for clarity and album art substituted.
+
 ## Requirements
 Windows 11 x64 (Windows 10 compatibility is not verified), Android 10+; Bluetooth and Wi-Fi adapters for Bluetooth mode. Local network mode also supports Ethernet PCs without Bluetooth or Wi-Fi adapters. Wi-Fi Direct depends on drivers and Android behavior. Browser handoff supports Chrome/Edge with the unpacked extension.
 
