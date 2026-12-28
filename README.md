@@ -26,6 +26,16 @@ Local Android–Windows integration. No cloud account, paid relay or subscriptio
 
 The main window is an actual screenshot from Windows 1.1.24. Panel images are edited presentations based on actual screenshots, with desktop wallpaper replaced, UI enlarged for clarity and album art substituted.
 
+**Android companion**
+
+<p align="center">
+  <img src="docs/screenshots/android-main.webp" alt="Nexora Android overview with connection, file transfer and clipboard controls" width="360">
+</p>
+
+![Android file received notification](docs/screenshots/android-notification.webp)
+
+The Android overview is an actual screenshot; the notification preview has a neutral replacement background and personal home-screen content removed.
+
 ## Requirements
 Windows 11 x64 (Windows 10 compatibility is not verified), Android 10+; Bluetooth and Wi-Fi adapters for Bluetooth mode. Local network mode also supports Ethernet PCs without Bluetooth or Wi-Fi adapters. Wi-Fi Direct depends on drivers and Android behavior. Browser handoff supports Chrome/Edge with the unpacked extension.
 
