@@ -1,0 +1,77 @@
+{
+  "app_name": {
+    "message": "Nexora — вкладка на телефон"
+  },
+  "app_description": {
+    "message": "Передача вкладки, раздела страницы и позиции HTML5-видео на сопряжённый телефон."
+  },
+  "action_title": {
+    "message": "Отправить на телефон"
+  },
+  "bridge_ok": {
+    "message": "Связь с Nexora на ПК работает"
+  },
+  "start_pc": {
+    "message": "Запусти Nexora на ПК"
+  },
+  "tray_extension": {
+    "message": "Открой в трее Nexora → Расширение Chrome и Edge"
+  },
+  "normal_url": {
+    "message": "Для передачи открой обычную страницу HTTP или HTTPS"
+  },
+  "busy": {
+    "message": "Уже идёт передача"
+  },
+  "check_phone": {
+    "message": "Проверь подключение телефона и Nexora на ПК"
+  },
+  "position_manual": {
+    "message": "Ссылка и позиция видео переданы · перемотка вручную"
+  },
+  "link_received": {
+    "message": "Ссылка получена телефоном"
+  },
+  "health": {
+    "message": "Проверить связь с Nexora на ПК"
+  },
+  "share": {
+    "message": "Отправить ссылку на телефон"
+  },
+  "tab": {
+    "message": "Продолжить на телефоне"
+  },
+  "card": {
+    "message": "Показать карточку для перетаскивания"
+  },
+  "permission": {
+    "message": "Разрешить продолжение при перетаскивании на всех сайтах"
+  },
+  "permission_ok": {
+    "message": "Продолжение вкладок разрешено"
+  },
+  "permission_no": {
+    "message": "Можно использовать кнопку расширения на каждой вкладке"
+  },
+  "card_unavailable": {
+    "message": "Карточка недоступна на этой странице"
+  },
+  "card_header": {
+    "message": "Передать на телефон"
+  },
+  "close": {
+    "message": "Закрыть"
+  },
+  "drag_hint": {
+    "message": "Перетащи карточку к верхнему центру экрана и отпусти в панели Nexora."
+  },
+  "copy": {
+    "message": "Копировать ссылку"
+  },
+  "copied": {
+    "message": "Скопировано"
+  },
+  "copy_failed": {
+    "message": "Не удалось скопировать"
+  }
+}

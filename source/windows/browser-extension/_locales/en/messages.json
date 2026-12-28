@@ -1,0 +1,77 @@
+{
+  "app_name": {
+    "message": "Nexora — send tab to phone"
+  },
+  "app_description": {
+    "message": "Send tabs, page sections and HTML5 video positions to a paired phone."
+  },
+  "action_title": {
+    "message": "Send to phone"
+  },
+  "bridge_ok": {
+    "message": "Nexora connection on PC is working"
+  },
+  "start_pc": {
+    "message": "Start Nexora on PC"
+  },
+  "tray_extension": {
+    "message": "Open Nexora in the tray → Chrome and Edge extension"
+  },
+  "normal_url": {
+    "message": "Open a regular HTTP or HTTPS page to send"
+  },
+  "busy": {
+    "message": "A transfer is already in progress"
+  },
+  "check_phone": {
+    "message": "Check phone connection and Nexora on PC"
+  },
+  "position_manual": {
+    "message": "Link and video position sent · seek manually"
+  },
+  "link_received": {
+    "message": "Link received by phone"
+  },
+  "health": {
+    "message": "Check Nexora connection on PC"
+  },
+  "share": {
+    "message": "Send link to phone"
+  },
+  "tab": {
+    "message": "Continue on phone"
+  },
+  "card": {
+    "message": "Show drag card"
+  },
+  "permission": {
+    "message": "Allow drag handoff on all sites"
+  },
+  "permission_ok": {
+    "message": "Tab handoff allowed"
+  },
+  "permission_no": {
+    "message": "You can use the extension button on each tab"
+  },
+  "card_unavailable": {
+    "message": "Card unavailable on this page"
+  },
+  "card_header": {
+    "message": "Send to phone"
+  },
+  "close": {
+    "message": "Close"
+  },
+  "drag_hint": {
+    "message": "Drag the card to the top center of the screen and drop it on the Nexora panel."
+  },
+  "copy": {
+    "message": "Copy link"
+  },
+  "copied": {
+    "message": "Copied"
+  },
+  "copy_failed": {
+    "message": "Could not copy"
+  }
+}

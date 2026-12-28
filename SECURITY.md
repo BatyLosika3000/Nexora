@@ -1,0 +1,16 @@
+# Security
+
+## Supported version
+Windows 1.1.24 and Android 1.1.23 are test candidates; do not publish as stable before testing. Report suspected vulnerabilities privately to the maintainer using GitHub private vulnerability reporting once the repository owner enables it. Do not post pairing QR codes, pairing secrets, signing material, private notification content or full diagnostic logs publicly.
+
+## Design
+- Local authenticated control messages use AES-GCM with fresh challenges and nonces; pairing keys are stored using Android Keystore and Windows DPAPI.
+- Wi-Fi file transfer uses TLS 1.3, a pinned ephemeral public key conveyed over the paired channel, a one-time transfer token and SHA-256 integrity verification.
+- Unauthenticated sockets are time-bounded and concurrency-limited. File size has no new application cap; reception depends on available space and filesystem limits.
+- Browser native messaging restricts extension identity and uses local capability-based IPC.
+- The paired device is trusted. A compromised device or stolen unlocked account can still expose data. Receiving a file does not establish that its contents are safe. Do not execute unknown files.
+- No independent penetration test, physical device regression test or Windows Authenticode signature is provided. Keep OS and dependencies updated.
+
+LAN mode is explicitly selected during QR pairing. Android listens on local Wi-Fi TCP/UDP 47521. Windows initiates TCP control and pinned TLS file connections in both directions; no inbound Windows TCP listener is needed in this mode. Windows does not modify firewall rules or network profiles. Only directly attached private IPv4 peers on physical adapters are selected. UDP discovery uses HMAC-SHA256 with a nonce and authenticates the responding IPv4. TCP control authenticates both peers using fresh challenges before accepting AES-GCM frames. In LAN mode file endpoint addresses must match the authenticated control peer. No router port forwarding is required or recommended. If discovery fails, specify the phone IP in the application settings. Router isolation, VPN and administrator network policy can still prevent operation.
+
+Browser setup repairs only bundled files in the Nexora installation and its own per-user Native Messaging registrations. It does not force-install extensions, modify browser management policies or edit browser profile files.

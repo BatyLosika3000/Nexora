@@ -1,0 +1,244 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"errors"
+	"io"
+	"net"
+	"sync/atomic"
+	"time"
+)
+
+const lanPort = "47521"
+
+var lanOnLink func(string) string
+var lanNetworks func() []net.IPNet
+var lanEnableBroadcast func(*net.UDPConn) error
+
+type lanChannel struct {
+	net.Conn
+	auth atomic.Bool
+}
+
+func (c *lanChannel) markAuthenticated() {
+	c.auth.Store(true)
+	c.SetDeadline(time.Now().Add(40 * time.Second))
+}
+func (c *lanChannel) Read(b []byte) (int, error) {
+	n, e := c.Conn.Read(b)
+	if n > 0 && c.auth.Load() {
+		c.SetDeadline(time.Now().Add(40 * time.Second))
+	}
+	return n, e
+}
+func lanMAC(key []byte, label string, nonce, ip []byte) []byte {
+	h := hmac.New(sha256.New, key)
+	h.Write([]byte(label))
+	h.Write(nonce)
+	h.Write(ip)
+	return h.Sum(nil)
+}
+
+// LAN mode is an outbound client on Windows. The Android peer listens only
+// on its local Wi-Fi address. No Windows inbound firewall rule is needed.
+func (s *Server) lanActive() bool { s.lanMu.Lock(); defer s.lanMu.Unlock(); return s.lanCancel != nil }
+func (s *Server) stopLAN() {
+	s.lanMu.Lock()
+	defer s.lanMu.Unlock()
+	if s.lanCancel != nil {
+		s.lanCancel()
+		s.lanCancel = nil
+	}
+}
+func (s *Server) setLANHint(host string) bool {
+	ip := net.ParseIP(host)
+	if host != "" && (ip.To4() == nil || !ip.IsPrivate()) {
+		return false
+	}
+	s.lanMu.Lock()
+	s.lanHint = host
+	s.lanMu.Unlock()
+	return true
+}
+func broadcastIP(n net.IPNet) net.IP {
+	ip := n.IP.To4()
+	bits, total := n.Mask.Size()
+	if ip == nil || total != 32 || bits < 1 || bits > 30 {
+		return nil
+	}
+	out := make(net.IP, 4)
+	for i := range out {
+		out[i] = ip[i] | ^n.Mask[i]
+	}
+	return out
+}
+func reverseDiscoveryRequest(key, nonce []byte) []byte {
+	return append(bytes.Clone(nonce), lanMAC(key, "Nexora reverse discovery v1 request", nonce, nil)...)
+}
+func reverseDiscoveryValid(key, nonce, response []byte, ip net.IP) bool {
+	return len(response) == 48 && ip.To4() != nil && ip.IsPrivate() && hmac.Equal(response[:16], nonce) && hmac.Equal(response[16:], lanMAC(key, "Nexora reverse discovery v1 response", nonce, ip.To4()))
+}
+func findLANPhone(ctx context.Context, key []byte) string {
+	if lanNetworks == nil || lanEnableBroadcast == nil || lanOnLink == nil {
+		return ""
+	}
+	for i, n := range lanNetworks() {
+		if i >= 8 || ctx.Err() != nil {
+			return ""
+		}
+		dest := broadcastIP(n)
+		if dest == nil {
+			continue
+		}
+		u, e := net.ListenUDP("udp4", &net.UDPAddr{IP: n.IP})
+		if e != nil {
+			continue
+		}
+		if lanEnableBroadcast(u) != nil {
+			u.Close()
+			continue
+		}
+		nonce := make([]byte, 16)
+		rand.Read(nonce)
+		u.SetDeadline(time.Now().Add(650 * time.Millisecond))
+		if _, e = u.WriteToUDP(reverseDiscoveryRequest(key, nonce), &net.UDPAddr{IP: dest, Port: 47521}); e != nil {
+			u.Close()
+			continue
+		}
+		b := make([]byte, 49)
+		host := ""
+		for {
+			count, r, e := u.ReadFromUDP(b)
+			if e != nil || ctx.Err() != nil {
+				break
+			}
+			if n.Contains(r.IP) && lanOnLink(r.IP.String()) == n.IP.String() && reverseDiscoveryValid(key, nonce, b[:count], r.IP) {
+				host = r.IP.String()
+				break
+			}
+		}
+		u.Close()
+		if host != "" {
+			return host
+		}
+	}
+	return ""
+}
+func reverseLANAuth(c net.Conn, key []byte) bool {
+	if len(key) != 32 {
+		return false
+	}
+	c.SetDeadline(time.Now().Add(5 * time.Second))
+	var phone, pc, reply [32]byte
+	if _, e := io.ReadFull(c, phone[:]); e != nil {
+		return false
+	}
+	rand.Read(pc[:])
+	request := append(bytes.Clone(pc[:]), lanMAC(key, "Nexora reverse PC v1", phone[:], pc[:])...)
+	if n, e := c.Write(request); e != nil || n != len(request) {
+		return false
+	}
+	if _, e := io.ReadFull(c, reply[:]); e != nil {
+		return false
+	}
+	return hmac.Equal(reply[:], lanMAC(key, "Nexora reverse phone v1", phone[:], pc[:]))
+}
+func (s *Server) startLAN() error {
+	s.lanMu.Lock()
+	defer s.lanMu.Unlock()
+	if s.lanCancel != nil {
+		return nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	s.lanCancel = cancel
+	go s.runLAN(ctx)
+	return nil
+}
+func (s *Server) runLAN(ctx context.Context) {
+	var last string
+	for ctx.Err() == nil {
+		s.mu.Lock()
+		id := s.identity
+		s.mu.Unlock()
+		if !id.LAN {
+			return
+		}
+		key, e := base64.RawURLEncoding.DecodeString(id.Token)
+		if e != nil || len(key) != 32 {
+			return
+		}
+		s.lanMu.Lock()
+		hint := s.lanHint
+		s.lanMu.Unlock()
+		candidates := []string{hint, last}
+		used := map[string]bool{}
+		dial := func(host string) bool {
+			if host == "" || used[host] || lanOnLink == nil || ctx.Err() != nil {
+				return false
+			}
+			used[host] = true
+			ip := net.ParseIP(host)
+			source := net.ParseIP(lanOnLink(host))
+			if ip.To4() == nil || !ip.IsPrivate() || source.To4() == nil {
+				return false
+			}
+			d := net.Dialer{Timeout: 1200 * time.Millisecond, LocalAddr: &net.TCPAddr{IP: source}}
+			c, e := d.DialContext(ctx, "tcp4", net.JoinHostPort(host, lanPort))
+			if e != nil {
+				return false
+			}
+			stop := context.AfterFunc(ctx, func() { c.Close() })
+			defer stop()
+			defer c.Close()
+			if !reverseLANAuth(c, key) {
+				return false
+			}
+			last = host
+			c.SetDeadline(time.Now().Add(12 * time.Second))
+			s.session(&lanChannel{Conn: c})
+			return true
+		}
+		connected := false
+		for _, host := range candidates {
+			if dial(host) {
+				connected = true
+				break
+			}
+		}
+		if !connected && ctx.Err() == nil {
+			if host := findLANPhone(ctx, key); host != "" {
+				dial(host)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(1500 * time.Millisecond):
+		}
+	}
+}
+func (s *Server) selectLAN(on bool) error {
+	s.mu.Lock()
+	if s.identity.Install != "" {
+		s.mu.Unlock()
+		return errors.New("already paired")
+	}
+	next := s.identity
+	next.LAN = on
+	if s.save != nil && !s.save(next) {
+		s.mu.Unlock()
+		return errors.New("storage")
+	}
+	s.identity = next
+	s.mu.Unlock()
+	if on {
+		return s.startLAN()
+	}
+	s.stopLAN()
+	return nil
+}

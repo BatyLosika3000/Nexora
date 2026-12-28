@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Nexora • Phone screen</title>
+<style>
+:root{color-scheme:dark;font:15px "Segoe UI",sans-serif;background:#111720;color:#e5edf6}*{box-sizing:border-box}body{margin:0;height:100dvh;display:grid;grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden}header{padding:14px 22px;display:flex;align-items:center;gap:14px;border-bottom:1px solid #293446}strong{font-size:20px;letter-spacing:-.4px}#status{color:#8ba5b8;font-size:13px;margin-left:auto}button{background:#263449;border:1px solid #394d66;color:#eef6ff;padding:9px 13px;border-radius:8px;cursor:pointer;font:inherit}button:hover{background:#3c526f}button.primary{background:#176d91}#stop{background:#422c37}.main{display:grid;grid-template-columns:minmax(0,1fr) 236px;min-height:0;gap:20px;padding:20px}.stage{display:grid;place-items:center;min-height:0;overflow:hidden;background:#0b0f16;border-radius:14px;border:1px solid #273344;position:relative}canvas{object-fit:contain;max-width:100%;max-height:100%;width:auto;height:auto;touch-action:none;outline:none;border-radius:3px;box-shadow:0 12px 40px #0006}#waiting{position:absolute;text-align:center;color:#8da1b7;pointer-events:none}aside{display:flex;flex-direction:column;gap:12px;padding:12px 0;overflow:auto}h2{font-size:14px;margin:6px 0;color:#aabed2}input{background:#131c29;border:1px solid #35445a;padding:10px;border-radius:7px;width:100%;color:#fff;font:inherit}small{line-height:1.55;color:#8fa4b6}footer{padding:10px 22px;color:#859db2;border-top:1px solid #263446;font-size:12px}@media(max-width:650px){.main{grid-template-columns:1fr;padding:10px}aside{display:none}}
+</style></head>
+<body><header><strong>Nexora</strong><span id="status">Connecting…</span><button id="stop">End session</button></header>
+<div class="main"><div class="stage"><div id="waiting">Receiving image…</div><canvas id="screen" tabindex="0"></canvas></div><aside>
+<h2>Navigation</h2><button data-key="4">Back</button><button data-key="3">Home</button><button data-key="187">Recent apps</button>
+<h2>Display</h2><button id="off">Turn off display</button><button id="on">Turn on display</button><small>Screen power control depends on MIUI. Secure lock ends the session.</small>
+<h2>Text input</h2><input id="text" placeholder="Text for phone"><button id="paste">Paste on phone</button><h2>Files</h2><button id="pick">Send files</button><input id="files" type="file" multiple hidden><small id="fileStatus">Drag files directly onto the screen.</small><div id="received"></div>
+<small>Move the cursor over the screen and click. Scroll using the mouse wheel. Select a field on the phone to enter text.</small>
+</aside></div><footer>Encrypted local session · audio is not streamed</footer>
+<script>
+const $=id=>document.getElementById(id),canvas=$('screen'),ctx=canvas.getContext('2d',{alpha:false}),status=$('status');
+let decoder=null,width=0,height=0,config=null,codec='',keyNeeded=true,frames=0,stopped=false,pointer=false,chain=Promise.resolve(),lastMove=0;
+function error(msg){status.textContent=msg;$('waiting').textContent=msg;$('waiting').style.display='block';}
+function post(path,data){return fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data||{})});}
+function control(v){if(stopped)return;chain=chain.then(()=>post('control',v)).catch(()=>error('No connection'));}
+function stop(){if(stopped)return;stopped=true;pointer=false;post('stop').catch(()=>{});if(decoder&&decoder.state!=='closed')decoder.close();ctx.clearRect(0,0,canvas.width,canvas.height);error('Session ended');}
+$('stop').onclick=stop;$('off').onclick=()=>control({Kind:'power',On:false});$('on').onclick=()=>control({Kind:'power',On:true});
+for(const b of document.querySelectorAll('[data-key]'))b.onclick=()=>control({Kind:'key',Code:Number(b.dataset.key)});
+$('paste').onclick=()=>{if($('text').value){control({Kind:'text',Text:$('text').value});$('text').value='';}};
+$('text').onkeydown=e=>{if(e.key==='Enter')$('paste').click();};
+function pos(e){const r=canvas.getBoundingClientRect();return {X:Math.floor(Math.max(0,Math.min(width-1,(e.clientX-r.left)*width/r.width))),Y:Math.floor(Math.max(0,Math.min(height-1,(e.clientY-r.top)*height/r.height))),W:width,H:height};}
+canvas.onpointerdown=e=>{if(!width||e.button!==0)return;pointer=true;canvas.setPointerCapture(e.pointerId);canvas.focus();control({Kind:'touch',Action:0,...pos(e)});};
+canvas.onpointermove=e=>{if(pointer&&performance.now()-lastMove>20){lastMove=performance.now();control({Kind:'touch',Action:2,...pos(e)});}};
+canvas.onpointerup=canvas.onpointercancel=e=>{if(pointer){pointer=false;control({Kind:'touch',Action:1,...pos(e)});}};
+canvas.onwheel=e=>{if(!width)return;e.preventDefault();control({Kind:'scroll',Scroll:e.deltaY>0?-1:1,...pos(e)});};
+canvas.oncontextmenu=e=>{e.preventDefault();control({Kind:'key',Code:4});};
+canvas.onkeydown=e=>{
+ let keys={Enter:66,Backspace:67,Delete:112,Escape:4,Tab:61,ArrowUp:19,ArrowDown:20,ArrowLeft:21,ArrowRight:22,Home:122,End:123};
+ if(keys[e.key]){e.preventDefault();control({Kind:'key',Code:keys[e.key]});}else if(e.key.length===1&&!e.ctrlKey&&!e.metaKey&&!e.altKey){e.preventDefault();control({Kind:'text',Text:e.key});}
+};
+canvas.onpaste=e=>{e.preventDefault();control({Kind:'text',Text:e.clipboardData.getData('text').slice(0,1000)});};
+async function upload(files){
+ for(const f of files){$('fileStatus').textContent='Sending '+f.name+'…';
+ try{let r=await fetch('upload?name='+encodeURIComponent(f.name),{method:'POST',body:f});if(!r.ok)throw Error('Transfer failed');$('fileStatus').textContent='Queued for phone: '+f.name;}catch(e){$('fileStatus').textContent=e.message;}}
+}
+$('pick').onclick=()=>$('files').click();$('files').onchange=e=>upload(e.target.files);
+document.querySelector('.stage').ondragover=e=>{e.preventDefault();e.dataTransfer.dropEffect='copy';};
+document.querySelector('.stage').ondrop=e=>{e.preventDefault();upload(e.dataTransfer.files);};
+let seenFiles=new Set();
+setInterval(async()=>{if(stopped)return;try{
+ const r=await fetch('files');if(!r.ok)return;const data=await r.json();if(data.out?.length)$('fileStatus').textContent='Queued: '+data.out.length;
+ for(const f of data.in||[]){if(seenFiles.has(f.ID))continue;seenFiles.add(f.ID);let a=document.createElement('a');a.textContent=f.Name+'  ↓';a.href='download?id='+encodeURIComponent(f.ID);a.download=f.Name;a.draggable=true;a.style.display='block';a.style.color='#8ce1ff';a.ondragstart=e=>e.dataTransfer.setData('DownloadURL','application/octet-stream:'+f.Name+':'+a.href);$('received').append(a);}
+}catch{}},2000);
+function spsCodec(buf){for(let i=0;i+7<buf.length;i++){if(buf[i]===0&&buf[i+1]===0&&(buf[i+2]===1||(buf[i+2]===0&&buf[i+3]===1))){let j=i+(buf[i+2]===1?3:4);if((buf[j]&31)===7)return 'avc1.'+Array.from(buf.slice(j+1,j+4),x=>x.toString(16).padStart(2,'0')).join('');}}return null;}
+function reset(){if(decoder&&decoder.state!=='closed')decoder.close();decoder=null;config=null;codec='';keyNeeded=true;}
+function decode(data,isKey,pts){
+ if(!config||!codec)return;
+ if(decoder&&decoder.state==='closed')decoder=null;
+ if(!decoder){if(!isKey)return;try{decoder=new VideoDecoder({output:frame=>{if(canvas.width!==frame.displayWidth||canvas.height!==frame.displayHeight){canvas.width=frame.displayWidth;canvas.height=frame.displayHeight;}ctx.drawImage(frame,0,0,canvas.width,canvas.height);frame.close();frames++;$('waiting').style.display='none';},error:e=>{error('H.264 decoding unavailable');keyNeeded=true;}});decoder.configure({codec,optimizeForLatency:true,hardwareAcceleration:'no-preference'});}catch(e){error('Browser does not support H.264');return;}}
+ if(decoder.state!=='configured')return;
+ if(decoder.decodeQueueSize>8){try{decoder.reset();decoder.configure({codec,optimizeForLatency:true});}catch{}keyNeeded=true;}
+ if(keyNeeded&&!isKey)return;
+ if(isKey){let b=new Uint8Array(config.length+data.length);b.set(config);b.set(data,config.length);data=b;keyNeeded=false;}
+ try{decoder.decode(new EncodedVideoChunk({type:isKey?'key':'delta',timestamp:pts,data}));}catch(e){keyNeeded=true;}
+}
+async function run(){
+ if(!('VideoDecoder' in window)){error('Microsoft Edge or Chrome with WebCodecs is required');return;}
+ try{
+ let response=await fetch('video');if(!response.ok)throw Error('Connection busy');let reader=response.body.getReader(),buf=new Uint8Array(0);
+ async function read(n){while(buf.length<n){let r=await reader.read();if(r.done)throw Error('Session ended');let a=new Uint8Array(buf.length+r.value.length);a.set(buf);a.set(r.value,buf.length);buf=a;}let data=buf.slice(0,n);buf=buf.slice(n);return data;}
+ while(!stopped){let h=await read(12),d=new DataView(h.buffer);if(h[0]&128){width=d.getUint32(4);height=d.getUint32(8);if(width>8192||height>8192||!width||!height)throw Error('Image size');reset();canvas.width=width;canvas.height=height;continue;}
+ let n=d.getUint32(8);if(n>8388608)throw Error('Invalid frame');let payload=await read(n);if(h[0]&64){config=payload;codec=spsCodec(payload);continue;}let pts=Number(d.getBigUint64(0)&((1n<<61n)-1n));decode(payload,Boolean(h[0]&32),pts);}
+ }catch(e){if(!stopped){stopped=true;if(decoder&&decoder.state!=='closed')decoder.close();ctx.clearRect(0,0,canvas.width,canvas.height);error(e.message);}}
+}
+setInterval(()=>{if(!stopped){post('alive').catch(()=>{});if(frames||width){status.textContent=frames+' FPS · TLS 1.3';frames=0;}}},1000);
+window.addEventListener('pagehide',()=>{if(!stopped)navigator.sendBeacon('stop');});run();
+</script></body></html>

@@ -1,0 +1,8 @@
+<resources>
+ <style name="NexoraDark" parent="@style/NexoraDarkBase">
+  <item name="android:windowOptOutEdgeToEdgeEnforcement">true</item>
+ </style>
+ <style name="NexoraLight" parent="@style/NexoraLightBase">
+  <item name="android:windowOptOutEdgeToEdgeEnforcement">true</item>
+ </style>
+</resources>

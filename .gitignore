@@ -1,0 +1,42 @@
+# Build products / IDE
+/out/
+/build/
+/dist/
+*.exe
+*.dll
+*.apk
+*.idsig
+*.dex
+*.class
+*.jar
+*.zip
+.gradle/
+.idea/
+.vscode/
+local.properties
+# Secrets and runtime data
+.env
+.env.*
+!.env.example
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.pem
+*.key
+pass
+password
+secrets/
+*.log
+*.pcap
+*.pcapng
+*.sqlite
+*.db
+bluetooth.bin
+browser.json
+*.partial
+.DS_Store
+Thumbs.db
+
+# Generated Windows resource objects
+*.syso
