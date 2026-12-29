@@ -1,6 +1,10 @@
 # Nexora
 
-**Public preview — Windows 1.1.24 · Android 1.1.23.**
+**Newest public preview — Windows and Android v1.2.0-alpha11.**
+
+[**Download for Windows**](https://github.com/BatyLosika3000/Nexora/releases/download/v1.2.0-alpha11/Nexora-1.2.0-alpha11-Windows.zip) · [**Download for Android**](https://github.com/BatyLosika3000/Nexora/releases/download/v1.2.0-alpha11/Nexora-1.2.0-alpha11.apk) · [Release notes](https://github.com/BatyLosika3000/Nexora/releases/tag/v1.2.0-alpha11)
+
+This is an experimental pre-release. In-app update testing is ongoing. The matching source and build instructions are included in the Windows ZIP; the repository's main branch and screenshots below describe the earlier public preview.
 
 Local Android–Windows integration. No cloud account, paid relay or subscription is required for local features.
 
