@@ -4,7 +4,7 @@
 
 [**Download for Windows**](https://github.com/BatyLosika3000/Nexora/releases/download/v1.2.0-alpha11/Nexora-1.2.0-alpha11-Windows.zip) · [**Download for Android**](https://github.com/BatyLosika3000/Nexora/releases/download/v1.2.0-alpha11/Nexora-1.2.0-alpha11.apk) · [Release notes](https://github.com/BatyLosika3000/Nexora/releases/tag/v1.2.0-alpha11)
 
-This is an experimental pre-release. In-app update testing is ongoing. The matching source and build instructions are included in the Windows ZIP; the repository's main branch and screenshots below describe the earlier public preview.
+This is an experimental pre-release. In-app update testing is ongoing. The matching source and build instructions are included in the Windows ZIP; the repository's main branch contains the earlier public preview source. Windows screenshots below show Alpha 11; Android screenshots are from the earlier preview.
 
 Local Android–Windows integration. No cloud account, paid relay or subscription is required for local features.
 
@@ -16,21 +16,29 @@ Local Android–Windows integration. No cloud account, paid relay or subscriptio
 
 ## Screenshots
 
+**Windows v1.2.0-alpha11 — appearance settings and animated dock preview**
+
 <p align="center">
-  <img src="docs/screenshots/windows-main.webp" alt="Nexora Windows main window, notification history and quick reply" width="650">
+  <img src="docs/screenshots/alpha11-settings.png" alt="Nexora Alpha 11 appearance settings and themes" width="780">
 </p>
 
-**Top panel — file transfers and media controls**
+<p align="center">
+  <img src="docs/screenshots/alpha11-dock.png" alt="Compact dock preview and appearance customization" width="420">
+  <img src="docs/screenshots/alpha11-notification.png" alt="Expanded notification and quick reply preview" width="420">
+</p>
 
-![Archive preparation, media player, Wi-Fi receive progress and received file](docs/screenshots/panel-expanded.webp)
+<p align="center">
+  <img src="docs/screenshots/alpha11-effects.png" alt="Media controls and glass effects" width="420">
+  <img src="docs/screenshots/alpha11-light.png" alt="Air light theme" width="420">
+</p>
 
-**Compact states**
+<p align="center">
+  <img src="docs/screenshots/alpha11-size50.png" alt="Independent dock sizes down to 50 percent" width="780">
+</p>
 
-![Success indicator, notification counter and compact media controls](docs/screenshots/panel-compact.webp)
+The Windows images are screenshots of the Alpha 11 interface and its built-in previews.
 
-The main window is an actual screenshot from Windows 1.1.24. Panel images are edited presentations based on actual screenshots, with desktop wallpaper replaced, UI enlarged for clarity and album art substituted.
-
-**Android companion**
+**Android companion — earlier public preview**
 
 <p align="center">
   <img src="docs/screenshots/android-main.webp" alt="Nexora Android overview with connection, file transfer and clipboard controls" width="360">
@@ -38,7 +46,7 @@ The main window is an actual screenshot from Windows 1.1.24. Panel images are ed
 
 ![Android file received notification](docs/screenshots/android-notification.webp)
 
-The Android overview is an actual screenshot; the notification preview has a neutral replacement background and personal home-screen content removed.
+The Android overview is an actual screenshot from the earlier preview; the notification preview has a neutral replacement background and personal home-screen content removed.
 
 ## Requirements
 Windows 11 x64 (Windows 10 compatibility is not verified), Android 10+; Bluetooth and Wi-Fi adapters for Bluetooth mode. Local network mode also supports Ethernet PCs without Bluetooth or Wi-Fi adapters. Wi-Fi Direct depends on drivers and Android behavior. Browser handoff supports Chrome/Edge with the unpacked extension.

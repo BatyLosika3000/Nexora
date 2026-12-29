@@ -4,7 +4,7 @@
 
 [**Скачать для Windows**](https://github.com/BatyLosika3000/Nexora/releases/download/v1.2.0-alpha11/Nexora-1.2.0-alpha11-Windows.zip) · [**Скачать для Android**](https://github.com/BatyLosika3000/Nexora/releases/download/v1.2.0-alpha11/Nexora-1.2.0-alpha11.apk) · [Описание релиза](https://github.com/BatyLosika3000/Nexora/releases/tag/v1.2.0-alpha11)
 
-Это тестовая версия; встроенное обновление ещё проверяется. Исходники и инструкция по сборке этой версии находятся в Windows ZIP. Основная ветка репозитория и скриншоты ниже относятся к предыдущей публичной версии.
+Это тестовая версия; встроенное обновление ещё проверяется. Исходники и инструкция по сборке этой версии находятся в Windows ZIP. Исходники в основной ветке репозитория относятся к предыдущей публичной версии. Скриншоты Windows ниже показывают Alpha 11; скриншоты Android относятся к предыдущей версии.
 
 Локальная интеграция Android и Windows: уведомления и быстрые ответы, обмен файлами по Wi-Fi / Wi-Fi Direct / поддерживаемой точке доступа, Bluetooth для управления, передача ссылок и буфера обмена, музыкальный плеер, анимированная верхняя панель, темы и выбор монитора. Русский и английский языки.
 
@@ -12,21 +12,29 @@
 
 ## Скриншоты
 
+**Windows v1.2.0-alpha11 — настройки оформления и предпросмотр анимированного дока**
+
 <p align="center">
-  <img src="docs/screenshots/windows-main.webp" alt="Главное окно Nexora для Windows, история уведомлений и быстрый ответ" width="650">
+  <img src="docs/screenshots/alpha11-settings.png" alt="Настройки и темы Nexora Alpha 11" width="780">
 </p>
 
-**Верхняя панель — передача файлов и плеер**
+<p align="center">
+  <img src="docs/screenshots/alpha11-dock.png" alt="Компактный док и параметры оформления" width="420">
+  <img src="docs/screenshots/alpha11-notification.png" alt="Развёрнутое уведомление и быстрый ответ" width="420">
+</p>
 
-![Подготовка архива, музыкальный плеер, приём файла по Wi-Fi и завершённая передача](docs/screenshots/panel-expanded.webp)
+<p align="center">
+  <img src="docs/screenshots/alpha11-effects.png" alt="Плеер и эффекты стекла" width="420">
+  <img src="docs/screenshots/alpha11-light.png" alt="Светлая тема Air" width="420">
+</p>
 
-**Компактные состояния**
+<p align="center">
+  <img src="docs/screenshots/alpha11-size50.png" alt="Независимые размеры дока от 50 процентов" width="780">
+</p>
 
-![Индикатор успеха, счётчик уведомлений и компактный плеер](docs/screenshots/panel-compact.webp)
+Скриншоты Windows показывают интерфейс Alpha 11 и встроенный предпросмотр элементов.
 
-Главное окно — реальный скриншот Windows 1.1.24. Изображения панели оформлены на основе реальных скриншотов: фон рабочего стола заменён, элементы увеличены для наглядности, обложка альбома заменена.
-
-**Приложение Android**
+**Приложение Android — предыдущая публичная версия**
 
 <p align="center">
   <img src="docs/screenshots/android-main.webp" alt="Обзор Nexora на Android: подключение, передача файлов и буфер обмена" width="360">
@@ -34,7 +42,7 @@
 
 ![Уведомление о полученном файле на Android](docs/screenshots/android-notification.webp)
 
-Обзор Android — реальный скриншот; уведомление показано на нейтральном фоне без личных элементов рабочего стола.
+Обзор Android — реальный скриншот предыдущей версии; уведомление показано на нейтральном фоне без личных элементов рабочего стола.
 
 ## Установка
 Windows 11 x64 (Windows 10 не проверялась), Android 10 и новее. Скачайте ZIP и APK из [Releases](https://github.com/BatyLosika3000/Nexora/releases). EXE и DLL должны быть в одной папке. См. [START-RU.txt](START-RU.txt). APK обновляет предыдущую версию с тем же идентификатором пакета и сертификатом. EXE не имеет Authenticode-подписи; не отключайте Defender и брандмауэр.
