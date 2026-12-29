@@ -1,6 +1,10 @@
 # Nexora
 
-**Публичная предварительная версия — Windows 1.1.24 · Android 1.1.23.**
+**Новая публичная предварительная версия — Windows и Android v1.2.0-alpha11.**
+
+[**Скачать для Windows**](https://github.com/BatyLosika3000/Nexora/releases/download/v1.2.0-alpha11/Nexora-1.2.0-alpha11-Windows.zip) · [**Скачать для Android**](https://github.com/BatyLosika3000/Nexora/releases/download/v1.2.0-alpha11/Nexora-1.2.0-alpha11.apk) · [Описание релиза](https://github.com/BatyLosika3000/Nexora/releases/tag/v1.2.0-alpha11)
+
+Это тестовая версия; встроенное обновление ещё проверяется. Исходники и инструкция по сборке этой версии находятся в Windows ZIP. Основная ветка репозитория и скриншоты ниже относятся к предыдущей публичной версии.
 
 Локальная интеграция Android и Windows: уведомления и быстрые ответы, обмен файлами по Wi-Fi / Wi-Fi Direct / поддерживаемой точке доступа, Bluetooth для управления, передача ссылок и буфера обмена, музыкальный плеер, анимированная верхняя панель, темы и выбор монитора. Русский и английский языки.
 
