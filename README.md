@@ -1,18 +1,48 @@
-# Nexora
+<p align="center">
+  <img src="source/android/res/mipmap-xxxhdpi/ic_launcher.png" width="100" alt="Nexora logo">
+</p>
+<h1 align="center">Nexora</h1>
+<p align="center"><strong>Your Android phone and Windows PC. One connected workspace.</strong></p>
+<p align="center">Free and open source · Local connection · No subscriptions</p>
 
-**Newest public preview — Windows and Android v1.2.0-alpha11.**
+<p align="center">
+  <a href="https://github.com/BatyLosika3000/Nexora/releases/download/v1.2.0-alpha11/Nexora-1.2.0-alpha11-Windows.zip"><strong>↓ Download Windows</strong></a>
+  &nbsp;·&nbsp;
+  <a href="https://github.com/BatyLosika3000/Nexora/releases/download/v1.2.0-alpha11/Nexora-1.2.0-alpha11.apk"><strong>↓ Download Android</strong></a>
+  &nbsp;·&nbsp;
+  <a href="https://github.com/BatyLosika3000/Nexora/releases/tag/v1.2.0-alpha11">Release notes</a>
+  &nbsp;·&nbsp;
+  <a href="README.ru.md">Русский</a>
+</p>
 
-[**Download for Windows**](https://github.com/BatyLosika3000/Nexora/releases/download/v1.2.0-alpha11/Nexora-1.2.0-alpha11-Windows.zip) · [**Download for Android**](https://github.com/BatyLosika3000/Nexora/releases/download/v1.2.0-alpha11/Nexora-1.2.0-alpha11.apk) · [Release notes](https://github.com/BatyLosika3000/Nexora/releases/tag/v1.2.0-alpha11)
+<p align="center"><strong>v1.2.0-alpha11</strong> · Public preview · Windows 11 x64 · Android 10+</p>
 
-This is an experimental pre-release. In-app update testing is ongoing. The matching source and build instructions are included in the Windows ZIP; the repository's main branch contains the earlier public preview source. Screenshots below are real frames from both Alpha 11 applications.
+> **Public preview:** This is an experimental release. In-app updates are still being tested. The Windows ZIP includes the matching source and build instructions; the main branch contains the earlier preview source.
 
-Local Android–Windows integration. No cloud account, paid relay or subscription is required for local features.
+## See Nexora in action
 
-- Notifications and supported quick replies on the PC.
-- Files in both directions using shared Wi-Fi, Wi-Fi Direct or a supported phone hotspot; Bluetooth for control and eligible small transfers.
-- Clipboard and browser handoff, including video position where supported.
-- Custom animated top panel, notification history and media controls, monitor and appearance settings.
-- Russian and English UI.
+<p align="center">
+  <a href="https://github.com/BatyLosika3000/Nexora/releases/download/v1.2.0-alpha11/Nexora-demo.mp4">
+    <img src="docs/media/demo-cover.webp" alt="Watch the 32-second Nexora Windows and Android demo" width="860">
+  </a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/BatyLosika3000/Nexora/releases/download/v1.2.0-alpha11/Nexora-demo.mp4"><strong>▶ Watch the demo (MP4 · 32 seconds)</strong></a>
+</p>
+
+## What you can do
+
+| Feature | Experience |
+| --- | --- |
+| **File sharing** | Send files in both directions over local Wi-Fi, Wi-Fi Direct or supported hotspot connections. |
+| **Notifications** | See Android notifications on Windows and send supported quick replies. |
+| **Browser handoff** | Continue supported links and videos between your devices. |
+| **Clipboard** | Share text between Android and Windows. |
+| **Media controls** | Manage phone playback and see its controls on the animated top dock. |
+| **Personalization** | Customize themes, glass effects, animation, sizes and camera indicators. |
+
+No cloud account or external relay is required for local features. Interfaces are available in English and Russian.
 
 ## Screenshots — v1.2.0-alpha11
 

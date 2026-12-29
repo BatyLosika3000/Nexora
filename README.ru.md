@@ -1,14 +1,48 @@
-# Nexora
+<p align="center">
+  <img src="source/android/res/mipmap-xxxhdpi/ic_launcher.png" width="100" alt="Логотип Nexora">
+</p>
+<h1 align="center">Nexora</h1>
+<p align="center"><strong>Твой Android и Windows. Единое рабочее пространство.</strong></p>
+<p align="center">Бесплатно · Открытый исходный код · Локальное соединение</p>
 
-**Новая публичная предварительная версия — Windows и Android v1.2.0-alpha11.**
+<p align="center">
+  <a href="https://github.com/BatyLosika3000/Nexora/releases/download/v1.2.0-alpha11/Nexora-1.2.0-alpha11-Windows.zip"><strong>↓ Скачать Windows</strong></a>
+  &nbsp;·&nbsp;
+  <a href="https://github.com/BatyLosika3000/Nexora/releases/download/v1.2.0-alpha11/Nexora-1.2.0-alpha11.apk"><strong>↓ Скачать Android</strong></a>
+  &nbsp;·&nbsp;
+  <a href="https://github.com/BatyLosika3000/Nexora/releases/tag/v1.2.0-alpha11">Описание релиза</a>
+  &nbsp;·&nbsp;
+  <a href="README.md">English</a>
+</p>
 
-[**Скачать для Windows**](https://github.com/BatyLosika3000/Nexora/releases/download/v1.2.0-alpha11/Nexora-1.2.0-alpha11-Windows.zip) · [**Скачать для Android**](https://github.com/BatyLosika3000/Nexora/releases/download/v1.2.0-alpha11/Nexora-1.2.0-alpha11.apk) · [Описание релиза](https://github.com/BatyLosika3000/Nexora/releases/tag/v1.2.0-alpha11)
+<p align="center"><strong>v1.2.0-alpha11</strong> · Предварительная версия · Windows 11 x64 · Android 10+</p>
 
-Это тестовая версия; встроенное обновление ещё проверяется. Исходники и инструкция по сборке этой версии находятся в Windows ZIP. Исходники в основной ветке репозитория относятся к предыдущей публичной версии. Скриншоты ниже — реальные кадры обоих приложений Alpha 11.
+> **Предварительная версия:** встроенные обновления ещё проверяются. Исходники и инструкция по сборке этой версии включены в Windows ZIP. Основная ветка содержит исходники предыдущей публичной версии.
 
-Локальная интеграция Android и Windows: уведомления и быстрые ответы, обмен файлами по Wi-Fi / Wi-Fi Direct / поддерживаемой точке доступа, Bluetooth для управления, передача ссылок и буфера обмена, музыкальный плеер, анимированная верхняя панель, темы и выбор монитора. Русский и английский языки.
+## Nexora в действии
 
-Не нужен аккаунт, платная подписка или внешний сервер для локальной работы. Передача через интернет между удалёнными устройствами не реализована.
+<p align="center">
+  <a href="https://github.com/BatyLosika3000/Nexora/releases/download/v1.2.0-alpha11/Nexora-demo.mp4">
+    <img src="docs/media/demo-cover.webp" alt="32-секундная демонстрация Nexora на Windows и Android" width="860">
+  </a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/BatyLosika3000/Nexora/releases/download/v1.2.0-alpha11/Nexora-demo.mp4"><strong>▶ Смотреть видео (MP4 · 32 секунды)</strong></a>
+</p>
+
+## Возможности
+
+| Функция | Что она даёт |
+| --- | --- |
+| **Передача файлов** | Обмен файлами в обе стороны по Wi-Fi, Wi-Fi Direct или поддерживаемой точке доступа. |
+| **Уведомления** | Уведомления Android на ПК и быстрые ответы для поддерживаемых приложений. |
+| **Передача вкладок** | Открытие ссылок и продолжение видео на другом устройстве там, где это поддерживается. |
+| **Буфер обмена** | Отправка текста между Android и Windows. |
+| **Медиауправление** | Управление музыкой телефона через анимированный верхний док. |
+| **Оформление** | Темы, стеклянные эффекты, анимации, размеры и индикатор камеры. |
+
+Для локальной работы не нужны аккаунт, подписка или внешний сервер. Интерфейс на русском и английском языках.
 
 ## Скриншоты — v1.2.0-alpha11
 
