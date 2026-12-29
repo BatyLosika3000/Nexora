@@ -4,7 +4,7 @@
 
 [**Download for Windows**](https://github.com/BatyLosika3000/Nexora/releases/download/v1.2.0-alpha11/Nexora-1.2.0-alpha11-Windows.zip) · [**Download for Android**](https://github.com/BatyLosika3000/Nexora/releases/download/v1.2.0-alpha11/Nexora-1.2.0-alpha11.apk) · [Release notes](https://github.com/BatyLosika3000/Nexora/releases/tag/v1.2.0-alpha11)
 
-This is an experimental pre-release. In-app update testing is ongoing. The matching source and build instructions are included in the Windows ZIP; the repository's main branch contains the earlier public preview source. Windows screenshots below show Alpha 11; Android screenshots are from the earlier preview.
+This is an experimental pre-release. In-app update testing is ongoing. The matching source and build instructions are included in the Windows ZIP; the repository's main branch contains the earlier public preview source. Screenshots below are real frames from both Alpha 11 applications.
 
 Local Android–Windows integration. No cloud account, paid relay or subscription is required for local features.
 
@@ -14,39 +14,35 @@ Local Android–Windows integration. No cloud account, paid relay or subscriptio
 - Custom animated top panel, notification history and media controls, monitor and appearance settings.
 - Russian and English UI.
 
-## Screenshots
+## Screenshots — v1.2.0-alpha11
 
-**Windows v1.2.0-alpha11 — appearance settings and animated dock preview**
+Real frames from Windows and Android screen recordings. Desktop backgrounds, file icons and system status details have been cropped or obscured.
+
+**Windows — themes and animated top dock**
 
 <p align="center">
-  <img src="docs/screenshots/alpha11-settings.png" alt="Nexora Alpha 11 appearance settings and themes" width="780">
+  <img src="docs/screenshots/recorded-win-themes.webp" alt="Windows theme and appearance settings" width="780">
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/alpha11-dock.png" alt="Compact dock preview and appearance customization" width="420">
-  <img src="docs/screenshots/alpha11-notification.png" alt="Expanded notification and quick reply preview" width="420">
+  <img src="docs/screenshots/recorded-win-dock.webp" alt="Top dock notification preview and sizing" width="420">
+  <img src="docs/screenshots/recorded-win-effects.webp" alt="Top dock glass and glow effects" width="420">
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/alpha11-effects.png" alt="Media controls and glass effects" width="420">
-  <img src="docs/screenshots/alpha11-light.png" alt="Air light theme" width="420">
+  <img src="docs/screenshots/recorded-win-player.webp" alt="Media controls and dock size settings" width="780">
+</p>
+
+**Android — camera indicator and notification cards**
+
+<p align="center">
+  <img src="docs/screenshots/recorded-android-themes.webp" alt="Android appearance themes" width="310">
+  <img src="docs/screenshots/recorded-android-camera.webp" alt="Camera-ring customization preview" width="310">
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/alpha11-size50.png" alt="Independent dock sizes down to 50 percent" width="780">
+  <img src="docs/screenshots/recorded-android-card.webp" alt="Camera indicator and notification card preview" width="650">
 </p>
-
-The Windows images are screenshots of the Alpha 11 interface and its built-in previews.
-
-**Android companion — earlier public preview**
-
-<p align="center">
-  <img src="docs/screenshots/android-main.webp" alt="Nexora Android overview with connection, file transfer and clipboard controls" width="360">
-</p>
-
-![Android file received notification](docs/screenshots/android-notification.webp)
-
-The Android overview is an actual screenshot from the earlier preview; the notification preview has a neutral replacement background and personal home-screen content removed.
 
 ## Requirements
 Windows 11 x64 (Windows 10 compatibility is not verified), Android 10+; Bluetooth and Wi-Fi adapters for Bluetooth mode. Local network mode also supports Ethernet PCs without Bluetooth or Wi-Fi adapters. Wi-Fi Direct depends on drivers and Android behavior. Browser handoff supports Chrome/Edge with the unpacked extension.

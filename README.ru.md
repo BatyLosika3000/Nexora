@@ -4,45 +4,41 @@
 
 [**Скачать для Windows**](https://github.com/BatyLosika3000/Nexora/releases/download/v1.2.0-alpha11/Nexora-1.2.0-alpha11-Windows.zip) · [**Скачать для Android**](https://github.com/BatyLosika3000/Nexora/releases/download/v1.2.0-alpha11/Nexora-1.2.0-alpha11.apk) · [Описание релиза](https://github.com/BatyLosika3000/Nexora/releases/tag/v1.2.0-alpha11)
 
-Это тестовая версия; встроенное обновление ещё проверяется. Исходники и инструкция по сборке этой версии находятся в Windows ZIP. Исходники в основной ветке репозитория относятся к предыдущей публичной версии. Скриншоты Windows ниже показывают Alpha 11; скриншоты Android относятся к предыдущей версии.
+Это тестовая версия; встроенное обновление ещё проверяется. Исходники и инструкция по сборке этой версии находятся в Windows ZIP. Исходники в основной ветке репозитория относятся к предыдущей публичной версии. Скриншоты ниже — реальные кадры обоих приложений Alpha 11.
 
 Локальная интеграция Android и Windows: уведомления и быстрые ответы, обмен файлами по Wi-Fi / Wi-Fi Direct / поддерживаемой точке доступа, Bluetooth для управления, передача ссылок и буфера обмена, музыкальный плеер, анимированная верхняя панель, темы и выбор монитора. Русский и английский языки.
 
 Не нужен аккаунт, платная подписка или внешний сервер для локальной работы. Передача через интернет между удалёнными устройствами не реализована.
 
-## Скриншоты
+## Скриншоты — v1.2.0-alpha11
 
-**Windows v1.2.0-alpha11 — настройки оформления и предпросмотр анимированного дока**
+Реальные кадры из записей Windows и Android. Обои, значки файлов и данные системной строки скрыты или обрезаны.
+
+**Windows — темы и анимированный верхний док**
 
 <p align="center">
-  <img src="docs/screenshots/alpha11-settings.png" alt="Настройки и темы Nexora Alpha 11" width="780">
+  <img src="docs/screenshots/recorded-win-themes.webp" alt="Темы и настройки оформления Windows" width="780">
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/alpha11-dock.png" alt="Компактный док и параметры оформления" width="420">
-  <img src="docs/screenshots/alpha11-notification.png" alt="Развёрнутое уведомление и быстрый ответ" width="420">
+  <img src="docs/screenshots/recorded-win-dock.webp" alt="Предпросмотр уведомления и настройки размера дока" width="420">
+  <img src="docs/screenshots/recorded-win-effects.webp" alt="Стекло и свечение верхнего дока" width="420">
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/alpha11-effects.png" alt="Плеер и эффекты стекла" width="420">
-  <img src="docs/screenshots/alpha11-light.png" alt="Светлая тема Air" width="420">
+  <img src="docs/screenshots/recorded-win-player.webp" alt="Управление плеером и размеры дока" width="780">
+</p>
+
+**Android — индикатор камеры и карточки уведомлений**
+
+<p align="center">
+  <img src="docs/screenshots/recorded-android-themes.webp" alt="Темы Android" width="310">
+  <img src="docs/screenshots/recorded-android-camera.webp" alt="Предпросмотр настройки индикатора камеры" width="310">
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/alpha11-size50.png" alt="Независимые размеры дока от 50 процентов" width="780">
+  <img src="docs/screenshots/recorded-android-card.webp" alt="Индикатор камеры и предпросмотр карточки уведомления" width="650">
 </p>
-
-Скриншоты Windows показывают интерфейс Alpha 11 и встроенный предпросмотр элементов.
-
-**Приложение Android — предыдущая публичная версия**
-
-<p align="center">
-  <img src="docs/screenshots/android-main.webp" alt="Обзор Nexora на Android: подключение, передача файлов и буфер обмена" width="360">
-</p>
-
-![Уведомление о полученном файле на Android](docs/screenshots/android-notification.webp)
-
-Обзор Android — реальный скриншот предыдущей версии; уведомление показано на нейтральном фоне без личных элементов рабочего стола.
 
 ## Установка
 Windows 11 x64 (Windows 10 не проверялась), Android 10 и новее. Скачайте ZIP и APK из [Releases](https://github.com/BatyLosika3000/Nexora/releases). EXE и DLL должны быть в одной папке. См. [START-RU.txt](START-RU.txt). APK обновляет предыдущую версию с тем же идентификатором пакета и сертификатом. EXE не имеет Authenticode-подписи; не отключайте Defender и брандмауэр.
