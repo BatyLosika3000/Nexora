@@ -28,7 +28,15 @@ func protect(b []byte, save bool) []byte {
 	return append([]byte(nil), unsafe.Slice(out.Data, out.Size)...)
 }
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "--dashboard" {
+		runDashboard()
+		return
+	}
 	uiEnglish = loadLanguage()
+	if len(os.Args) > 1 && os.Args[1] == "--apply-update" {
+		applyStaged()
+		return
+	}
 	if len(os.Args) > 1 {
 		if os.Args[1] == tabOrigin {
 			tabNative()
@@ -44,7 +52,7 @@ func main() {
 				message = err.Error()
 				flags = 16
 			}
-			title, _ := windows.UTF16PtrFromString("Nexora 1.1.24 — WinRT")
+			title, _ := windows.UTF16PtrFromString("Nexora 1.2.1 — WinRT")
 			body, _ := windows.UTF16PtrFromString(message)
 			windows.MessageBox(0, body, title, flags)
 			if err != nil {

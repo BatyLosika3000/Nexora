@@ -11,14 +11,14 @@ func TestIslandSpecifiedTimings(t *testing.T) {
 		d  time.Duration
 		ms int
 	}{
-		{islandOpen, 280}, {islandExpand, 220}, {islandCenter, 320}, {islandRemove, 200}, {islandResult, 300}, {islandCall, 300}, {islandClose, 320},
+		{islandOpen, 280}, {islandExpand, 300}, {islandCenter, 320}, {islandRemove, 200}, {islandResult, 300}, {islandCall, 300}, {islandClose, 420},
 	} {
 		if c.d != time.Duration(c.ms)*time.Millisecond {
 			t.Fatal(c)
 		}
 		now := time.Unix(100, 0)
 		var m islandMotion
-		target := islandFrame{420, 86, 1, 0}
+		target := transferFrame()
 		m.retarget(now, target, c.d, false)
 		var last islandFrame
 		for tt := time.Duration(0); tt <= c.d; tt += time.Millisecond {

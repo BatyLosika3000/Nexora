@@ -39,7 +39,7 @@ func preferLAN(b Beacon, ips string, source func(string) string) bool {
 func (s *Server) refreshFileRadio(ctx context.Context) {
 	s.mu.Lock()
 	last := s.radio.last
-	need := s.radio.info.PersistentRadio && s.radio.fresh(time.Now()) && time.Since(last) > 2*time.Second
+	need := !s.radio.info.LAN && s.radio.info.PersistentRadio && s.radio.fresh(time.Now()) && time.Since(last) > 2*time.Second
 	if need {
 		s.ring()
 	}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/lxn/walk/declarative"
 	"image"
+	"image/draw"
 	"image/png"
 	"math"
 	"strings"
@@ -57,7 +58,17 @@ func (m *popupModel) icon(data string) *walk.Bitmap {
 // A small, custom-painted surface with native, borderless edit controls for
 // selection, IME, clipboard and keyboard input. Opening a preview never opens
 // the history view unless the user asks for it.
+// Static vector controls are shared across rows at the same physical DPI.
+// Press and hover transitions remain independently rendered.
+type popupGlyphKey struct {
+	kind      string
+	w, h, dpi int
+	ink       uint32
+}
 type notificationPopup struct {
+	glyphs                                   map[popupGlyphKey]*walk.Bitmap
+	shadow                                   shadowWindow
+	lastActivity                             time.Time
 	pointer                                  panelPointer
 	large                                    win.HFONT
 	fontDPI                                  int
@@ -71,6 +82,12 @@ type notificationPopup struct {
 	content                                  *walk.Composite
 	surface                                  *walk.CustomWidget
 	details                                  *walk.TextEdit
+	viewport                                 *walk.Composite
+	reading                                  detailScroll
+	readingID                                string
+	draggingThumb                            bool
+	grabY                                    int
+	lineHeight                               int
 	input                                    *walk.LineEdit
 	model                                    *popupModel
 	owner                                    *walk.MainWindow
@@ -95,7 +112,7 @@ type notificationPopup struct {
 	backdrop                                 win.HWND
 	backLayer                                edgeLayer
 	backColor                                uint32
-	flow, sourceW, sourceH                   float64
+	flow, sourceW, sourceH, sourceScale      float64
 	closing                                  bool
 	hasUnread                                func() bool
 	beforeHide                               func(bool)
@@ -118,10 +135,14 @@ type notificationPopup struct {
 	gradient                                 *walk.Bitmap
 	rowTextures                              map[historyTextureKey]*walk.Bitmap
 	gradientKey                              struct {
-		h, dpi int
-		shapeH float64
-		bg     uint32
-		theme  string
+		h, dpi, bodyY, bodyH int
+		history              bool
+		shapeH               float64
+		bg                   uint32
+		theme                string
+		style                dockStyle
+		accent               uint32
+		contour              noticeContour
 	}
 	regionDPI, regionWidth, regionHeight  int
 	regionContour                         noticeContour
@@ -132,7 +153,10 @@ type notificationPopup struct {
 	pressed, removing, releaseAction      string
 	removeLocal                           func(string)
 	clearLocal                            func()
-	oldHover                              string
+	tracks                                hoverTracks
+	switchTarget                          string
+	switchAt, revealAt                    time.Time
+	bodyTexture                           *walk.Bitmap
 	rowStarts                             map[string]rowSlide
 	rowsAt                                time.Time
 }
@@ -175,20 +199,26 @@ func newNotificationPopup(owner *walk.MainWindow, submit func(string, string) (s
 	}
 	p.surface.SetPaintMode(walk.PaintBuffered)
 	p.surface.SetInvalidatesOnResize(true)
-	if p.details, err = walk.NewTextEditWithStyle(p.content, win.ES_AUTOVSCROLL|win.WS_VSCROLL); err != nil {
+	if p.viewport, err = walk.NewComposite(p.content); err != nil {
+		return nil, err
+	}
+	p.viewport.SetVisible(false)
+	if p.details, err = walk.NewTextEditWithStyle(p.viewport, win.ES_AUTOVSCROLL); err != nil {
 		return nil, err
 	}
 	if p.input, err = walk.NewLineEdit(p.content); err != nil {
 		return nil, err
 	}
-	p.details.SetBackground(p.bg)
+	p.viewport.SetBackground(p.bg)
+	p.gradientKey.h = -1
+	p.details.SetBackground(walk.NullBrush())
 	p.details.SetTextColor(p.ink)
 	p.details.SetReadOnly(true)
 	p.details.GraphicsEffects().Clear()
 	p.input.SetBackground(p.card)
 	p.input.SetTextColor(p.ink)
 	p.input.GraphicsEffects().Clear()
-	p.input.SetCueBanner(localText("Ответить…"))
+	win.SendMessage(p.input.Handle(), win.EM_SETCUEBANNER, 1, uintptr(unsafe.Pointer(windows.StringToUTF16Ptr(localText("Ответить…")))))
 	p.input.SetMaxLength(1000)
 	p.details.SetVisible(false)
 	p.input.SetVisible(false)
@@ -212,6 +242,9 @@ func newNotificationPopup(owner *walk.MainWindow, submit func(string, string) (s
 	}
 	corner := uint32(1)
 	for _, window := range []win.HWND{h, p.backdrop} {
+		// Disable non-client rendering on both layers to avoid a second outline.
+		policy := uint32(1)
+		mdTitleDwm.Call(uintptr(window), 2, uintptr(unsafe.Pointer(&policy)), 4)
 		windows.NewLazySystemDLL("dwmapi.dll").NewProc("DwmSetWindowAttribute").Call(uintptr(window), 33, uintptr(unsafe.Pointer(&corner)), 4)
 		noBorder := uint32(0xfffffffe)
 		windows.NewLazySystemDLL("dwmapi.dll").NewProc("DwmSetWindowAttribute").Call(uintptr(window), 34, uintptr(unsafe.Pointer(&noBorder)), 4)
@@ -228,11 +261,27 @@ func newNotificationPopup(owner *walk.MainWindow, submit func(string, string) (s
 			return
 		}
 		p.pressed = p.hit(x, y)
+		if p.pressed == "thumb" {
+			top, h := p.reading.thumb(time.Now(), p.layout.bodyH)
+			pos := int(math.Round(float64(y)*96/float64(p.layoutDPI()))) - p.layout.bodyY
+			p.grabY = pos - top
+			if p.grabY < 0 || p.grabY >= h {
+				p.grabY = h / 2
+			}
+			p.draggingThumb = true
+			p.pressed, p.releaseAction = "", ""
+			p.dragDetail(y)
+			return
+		}
 		p.pressAt = time.Now()
 		p.kick()
 	})
 	p.surface.MouseUp().Attach(func(x, y int, b walk.MouseButton) {
 		if b != walk.LeftButton {
+			return
+		}
+		if p.draggingThumb {
+			p.draggingThumb = false
 			return
 		}
 		action := p.hit(x, y)
@@ -246,10 +295,16 @@ func newNotificationPopup(owner *walk.MainWindow, submit func(string, string) (s
 		p.kick()
 	})
 	p.surface.MouseMove().Attach(func(x, y int, b walk.MouseButton) {
+		if p.draggingThumb {
+			if b&walk.LeftButton != 0 {
+				p.dragDetail(y)
+				return
+			}
+			p.draggingThumb = false
+		}
 		hit := p.hit(x, y)
 		if p.hover != hit {
-			p.oldHover, p.hover = p.hover, hit
-			p.hoverAt = time.Now()
+			p.trackHover(hit)
 			if hit != "" {
 				p.surface.SetCursor(walk.CursorHand())
 			} else {
@@ -259,11 +314,19 @@ func newNotificationPopup(owner *walk.MainWindow, submit func(string, string) (s
 		}
 	})
 
+	wheel := func(x, y int, b walk.MouseButton) {
+		if !p.history && !p.closing {
+			p.scrollDetail(-float64(int16(uint32(b)>>16)) / 120 * float64(3*p.lineHeight))
+		}
+	}
+	p.details.MouseWheel().Attach(wheel)
+	p.input.MouseWheel().Attach(wheel)
 	p.surface.MouseWheel().Attach(func(x, y int, b walk.MouseButton) {
+		wheel(x, y, b)
 		if p.history && !p.mediaView && !p.closing {
+			p.lastActivity = time.Now()
 			p.scroll.wheel(time.Now(), int16(uint32(b)>>16), len(p.model.rows), p.reduce)
-			p.oldHover, p.hover = p.hover, ""
-			p.hoverAt = time.Now()
+			p.trackHover("")
 			p.pressed, p.releaseAction = "", ""
 			p.kick()
 		}
@@ -271,7 +334,7 @@ func newNotificationPopup(owner *walk.MainWindow, submit func(string, string) (s
 	p.surface.KeyDown().Attach(p.key)
 	p.details.KeyDown().Attach(p.key)
 	p.input.KeyDown().Attach(p.key)
-	p.input.TextChanged().Attach(func() { p.surface.Invalidate() })
+	p.input.TextChanged().Attach(func() { p.lastActivity = time.Now(); p.surface.Invalidate() })
 	p.win.KeyDown().Attach(p.key)
 	p.render()
 	ok = true
@@ -280,12 +343,8 @@ func newNotificationPopup(owner *walk.MainWindow, submit func(string, string) (s
 func (p *notificationPopup) dispose() {
 	p.disposed = true
 	p.stopAnimation()
-	p.backLayer.free()
-	p.playerMask.free()
-	for _, b := range p.rowTextures {
-		b.Dispose()
-	}
-	p.rowTextures = nil
+	p.shadow.close()
+	p.releaseFrameBuffers()
 	if p.gradient != nil {
 		p.gradient.Dispose()
 		p.gradient = nil
@@ -297,8 +356,9 @@ func (p *notificationPopup) dispose() {
 	if p.win != nil {
 		p.win.Dispose()
 	}
-	for _, bmp := range p.model.icons {
-		bmp.Dispose()
+	if p.bodyTexture != nil {
+		p.bodyTexture.Dispose()
+		p.bodyTexture = nil
 	}
 	for _, f := range []win.HFONT{p.font, p.bold, p.small, p.large} {
 		if f != 0 {
@@ -469,6 +529,7 @@ func (p *notificationPopup) openMedia() {
 	p.history = true
 	p.contentAt = time.Now()
 	p.hover = ""
+	clear(p.tracks)
 	p.render()
 	p.show()
 	win.SetForegroundWindow(p.win.Handle())
@@ -490,6 +551,26 @@ func (p *notificationPopup) key(key walk.Key) {
 		return
 	}
 
+	if !p.history {
+		switch key {
+		case walk.KeyPrior:
+			p.scrollDetail(-float64(p.reading.view))
+			return
+		case walk.KeyNext:
+			p.scrollDetail(float64(p.reading.view))
+			return
+		case walk.KeyUp:
+			if !p.input.Focused() {
+				p.scrollDetail(-float64(p.lineHeight))
+				return
+			}
+		case walk.KeyDown:
+			if !p.input.Focused() {
+				p.scrollDetail(float64(p.lineHeight))
+				return
+			}
+		}
+	}
 	switch key {
 	case walk.KeyEscape:
 		p.hide()
@@ -519,6 +600,14 @@ func (p *notificationPopup) key(key walk.Key) {
 		}
 	}
 }
+func (p *notificationPopup) trackHover(hit string) {
+	p.hover = hit
+	p.hoverAt = time.Now()
+	if p.tracks == nil {
+		p.tracks = make(hoverTracks)
+	}
+	p.tracks.move(p.hoverAt, hit, p.reduce)
+}
 func (p *notificationPopup) openHistory() {
 	p.closing = false
 	p.frozenRows = nil
@@ -531,6 +620,7 @@ func (p *notificationPopup) openHistory() {
 	p.historyIndex = 0
 	p.unseen = 0
 	p.hover = ""
+	clear(p.tracks)
 	p.render()
 	p.show()
 	win.SetForegroundWindow(p.win.Handle())
@@ -562,6 +652,7 @@ func (p *notificationPopup) openNote(id string) {
 	p.history = false
 	p.contentAt = time.Now()
 	p.hover = ""
+	clear(p.tracks)
 	p.render()
 	p.show()
 	win.SetForegroundWindow(p.win.Handle())
@@ -572,6 +663,7 @@ func (p *notificationPopup) openNote(id string) {
 	}
 }
 func (p *notificationPopup) scrollBy(delta float64) {
+	p.lastActivity = time.Now()
 	p.scroll.to(time.Now(), p.scroll.target+delta, len(p.model.rows), p.reduce)
 	p.kick()
 }
@@ -581,15 +673,23 @@ func (p *notificationPopup) moveHistory(delta int) {
 	}
 	p.historyIndex = max(0, min(len(p.model.rows)-1, p.historyIndex+delta))
 	p.scroll.ensure(time.Now(), p.historyIndex, len(p.model.rows), p.reduce)
-	p.oldHover, p.hover = p.hover, ""
-	p.hoverAt = time.Now()
+	p.trackHover("")
 	p.kick()
+}
+func (p *notificationPopup) dockMode() int {
+	if p.mediaView {
+		return 5
+	}
+	if p.history {
+		return 2
+	}
+	return 1
 }
 func (p *notificationPopup) layoutDPI() int {
 	if p.fontDPI > 0 {
 		return p.fontDPI
 	}
-	return panelEffectiveDPI(max(96, p.win.DPI()), p.work)
+	return panelDPIFor(max(96, p.win.DPI()), p.work, p.dockMode())
 }
 func (p *notificationPopup) pixelRect(x, y, w, h int) walk.Rectangle {
 	dpi := p.layoutDPI()
@@ -598,14 +698,14 @@ func (p *notificationPopup) pixelRect(x, y, w, h int) walk.Rectangle {
 	return walk.Rectangle{X: left, Y: top, Width: width, Height: height}
 }
 func (p *notificationPopup) ensureFonts() {
-	dpi := panelEffectiveDPI(max(96, p.win.DPI()), p.work)
+	dpi := panelDPIFor(max(96, p.win.DPI()), p.work, p.dockMode())
 	if dpi != p.fontDPI || p.font == 0 {
 		create := func(points, weight int32) win.HFONT {
-			lf := win.LOGFONT{LfHeight: -win.MulDiv(points, int32(dpi), 72), LfWeight: weight, LfCharSet: win.DEFAULT_CHARSET, LfQuality: win.ANTIALIASED_QUALITY}
+			lf := win.LOGFONT{LfHeight: -win.MulDiv(points, int32(dpi), 72), LfWeight: weight, LfCharSet: win.DEFAULT_CHARSET, LfQuality: 5 /* CLEARTYPE_QUALITY */}
 			copy(lf.LfFaceName[:], windows.StringToUTF16("Segoe UI"))
 			return win.CreateFontIndirect(&lf)
 		}
-		next := []win.HFONT{create(11, 400), create(12, 700), create(9, 400), create(12, 400)}
+		next := []win.HFONT{create(11, 400), create(13, 600), create(10, 400), create(13, 400)}
 		for _, f := range next {
 			if f == 0 {
 				for _, n := range next {
@@ -678,24 +778,76 @@ func (p *notificationPopup) render() {
 	} else {
 		title, body := notificationDetail(n, p.model.hide)
 		p.title = title
-		// Ask the native edit control to wrap the actual message at the target
-		// width. Long content remains fully readable using its scrollbar.
-		p.details.SetBoundsPixels(p.pixelRect(18, 66, p.width-36, 144))
-		if p.details.Text() != body {
+		if p.readingID != n.ID || p.details.Text() != body {
+			p.readingID = n.ID
+			p.reading = detailScroll{}
 			p.details.SetText(body)
 			p.details.SetTextSelection(0, 0)
 		}
-		lines := int(p.details.SendMessage(win.EM_GETLINECOUNT, 0, 0))
-		p.layout = detailLayout(lines, title != "", p.canReply(), p.results[p.selected] != "")
+		p.measureBody()
 		p.height = p.layout.height
 	}
 	p.positionControls()
 	if p.win.Visible() && !p.closing {
-		p.shape.retarget(time.Now(), p.targetFrame(), panelDuration(islandCenter), p.reduce)
+		p.shape.retarget(time.Now(), p.targetFrame(), panelDuration(noticeReveal), p.reduce)
 		p.shape.balanced = true
 		p.kick()
 	}
 	p.surface.Invalidate()
+}
+func (p *notificationPopup) measureBody() {
+	dpi := p.layoutDPI()
+	width := p.pixelRect(20, 0, p.width-40, 1).Width
+	p.lineHeight = panelPixels(23, dpi)
+	dc := win.GetDC(p.details.Handle())
+	if dc != 0 {
+		old := win.SelectObject(dc, win.HGDIOBJ(p.large))
+		var m win.TEXTMETRIC
+		if win.GetTextMetrics(dc, &m) && m.TmHeight > 0 {
+			p.lineHeight = int(m.TmHeight)
+		}
+		win.SelectObject(dc, old)
+		win.ReleaseDC(p.details.Handle(), dc)
+	}
+	// Let EDIT perform shaping and wrapping, then move it behind a clipped viewport.
+	// Its entire text fits in the child, so selection and Ctrl+C stay native.
+	if p.details.BoundsPixels().Width != width {
+		p.details.SetBoundsPixels(walk.Rectangle{Width: width, Height: panelPixels(144, dpi)})
+	}
+	lines := max(1, int(p.details.SendMessage(win.EM_GETLINECOUNT, 0, 0)))
+	extent := lines*p.lineHeight + panelPixels(4, dpi)
+	logical := int(math.Ceil(float64(extent) * 96 / float64(dpi)))
+	p.layout = detailLayoutHeight(logical, p.title != "", p.canReply(), p.results[p.selected] != "")
+	p.reading.resize(extent, p.pixelRect(20, p.layout.bodyY, p.width-40, p.layout.bodyH).Height)
+}
+func (p *notificationPopup) dragDetail(y int) {
+	if p.history || p.closing {
+		return
+	}
+	p.lastActivity = time.Now()
+	_, h := p.reading.thumb(p.lastActivity, p.layout.bodyH)
+	t := (float64(y)*96/float64(p.layoutDPI()) - float64(p.layout.bodyY+p.grabY)) / float64(max(1, p.layout.bodyH-h))
+	target := p.reading.limit() * max(0, min(1, t))
+	p.reading.historyScroll = historyScroll{from: target, target: target}
+	p.positionBody(p.lastActivity)
+}
+func (p *notificationPopup) scrollDetail(delta float64) {
+	p.lastActivity = time.Now()
+	if p.reading.limit() == 0 {
+		return
+	}
+	p.reading.move(p.lastActivity, delta, p.reduce)
+	p.kick()
+}
+func (p *notificationPopup) positionBody(now time.Time) bool {
+	pos, active := p.reading.sample(now)
+	box := p.pixelRect(20, p.layout.bodyY, p.width-40, p.layout.bodyH)
+	next := walk.Rectangle{Width: box.Width, Height: max(box.Height, p.reading.extent), Y: -int(math.Round(pos))}
+	if p.details.BoundsPixels() != next {
+		p.details.SetBoundsPixels(next)
+		p.surface.Invalidate()
+	}
+	return active
 }
 func (p *notificationPopup) positionControls() {
 	if p.surface == nil || p.details == nil || p.input == nil {
@@ -709,15 +861,12 @@ func (p *notificationPopup) positionControls() {
 	// The native controls are siblings above the custom-painted surface.
 	p.surface.SetBoundsPixels(p.pixelRect(0, 0, p.width, p.height))
 	win.SetWindowPos(p.surface.Handle(), win.HWND_BOTTOM, 0, 0, 0, 0, win.SWP_NOMOVE|win.SWP_NOSIZE|win.SWP_NOACTIVATE)
+	p.viewport.SetVisible(!p.history)
 	p.details.SetVisible(!p.history)
 	p.input.SetVisible(p.canReply())
 	if !p.history {
-		p.details.SetBoundsPixels(p.pixelRect(18, p.layout.bodyY, p.width-36, p.layout.bodyH))
-		scroll := uintptr(0)
-		if int(p.details.SendMessage(win.EM_GETLINECOUNT, 0, 0))*22+5 > p.layout.bodyH {
-			scroll = 1
-		}
-		dropUser.NewProc("ShowScrollBar").Call(uintptr(p.details.Handle()), 1, scroll)
+		p.viewport.SetBoundsPixels(p.pixelRect(20, p.layout.bodyY, p.width-40, p.layout.bodyH))
+		p.positionBody(time.Now())
 		if p.canReply() {
 			p.input.SetBoundsPixels(p.pixelRect(31, p.layout.replyY+11, p.width-110, 24))
 		}
@@ -732,10 +881,12 @@ func (p *notificationPopup) stopAnimation() {
 }
 func (p *notificationPopup) finishHide() {
 	p.stopAnimation()
+	p.draggingThumb = false
+	p.shadow.hide()
 	p.win.Hide()
 	work := p.work
 	p.work = win.RECT{}
-	p.sourceW, p.sourceH, p.flow = 0, 0, 0
+	p.sourceW, p.sourceH, p.flow, p.sourceScale = 0, 0, 0, 0
 	p.fromPlayer, p.toPlayer = false, false
 	p.sourceBadge, p.toBadge = false, false
 	p.sourceEvent = nil
@@ -749,6 +900,11 @@ func (p *notificationPopup) finishHide() {
 	}
 	if !p.win.Visible() {
 		win.ShowWindow(p.backdrop, win.SW_HIDE)
+		p.releaseFrameBuffers()
+		if selectedNoteIndex(p.model.rows, p.selected) < 0 {
+			p.selected = ""
+			p.input.SetText("")
+		}
 	}
 }
 func (p *notificationPopup) targetFrame() islandFrame {
@@ -773,6 +929,8 @@ func (p *notificationPopup) hideWith(explicitPlayer bool) {
 		p.frozenSelected = p.selected
 	}
 	p.closing = true
+	p.switchTarget = ""
+	p.revealAt = time.Time{}
 	p.pressed, p.releaseAction = "", ""
 	target := panelCompactFrame(0, 0, panelLinkVisible())
 	if p.returnFrame != nil {
@@ -804,7 +962,20 @@ func (p *notificationPopup) checkOutside() {
 	if p.closing || p.disposed {
 		return
 	}
+	if p.hover != "" && !p.draggingThumb {
+		var mouse win.POINT
+		if win.GetCursorPos(&mouse) && win.ScreenToClient(p.surface.Handle(), &mouse) && p.hit(int(mouse.X), int(mouse.Y)) != p.hover {
+			p.trackHover("")
+			p.kick()
+		}
+	}
 	buttons := pointerButtons()
+	if buttons != 0 {
+		p.lastActivity = time.Now()
+	} else if time.Since(p.lastActivity) >= 10*time.Second && (p.history || !p.canReply() || strings.TrimSpace(p.input.Text()) == "") {
+		p.hide()
+		return
+	}
 	if buttons&^p.pointer.buttons == 0 {
 		p.pointer.buttons = buttons
 		return
@@ -820,12 +991,13 @@ func (p *notificationPopup) checkOutside() {
 	}
 }
 func (p *notificationPopup) show() {
+	p.lastActivity = time.Now()
 	p.pointer.buttons = pointerButtons()
 	if p.win.Visible() {
 		p.closing = false
 		p.frozenRows = nil
 		p.frozenSelected = ""
-		p.shape.retarget(time.Now(), p.targetFrame(), panelDuration(islandCenter), p.reduce)
+		p.shape.retarget(time.Now(), p.targetFrame(), panelDuration(noticeReveal), p.reduce)
 		p.shape.balanced = true
 		p.kick()
 		return
@@ -841,12 +1013,17 @@ func (p *notificationPopup) show() {
 	}
 	p.render()
 	seed := islandFrame{W: p.sourceW, H: p.sourceH, Card: smoothStep((p.sourceH - 7) / 70)}
+	if p.sourceScale > 0 {
+		ratio := p.sourceScale * 96 / float64(max(1, p.layoutDPI()))
+		seed.W *= ratio
+		seed.H *= ratio
+	}
 	if p.sourceBadge {
 		seed.Card = 0
 		seed.Badge = 1
 	}
 	p.shape.seed(seed)
-	p.shape.retarget(time.Now(), p.targetFrame(), panelDuration(islandCenter), p.reduce)
+	p.shape.retarget(time.Now(), p.targetFrame(), panelDuration(noticeReveal), p.reduce)
 	p.shape.balanced = true
 	win.SetWindowPos(p.win.Handle(), win.HWND_TOPMOST, (p.work.Left+p.work.Right)/2, p.work.Top, 0, 0, win.SWP_NOSIZE|win.SWP_NOACTIVATE)
 	f, _ := p.shape.sample(time.Now())
@@ -949,6 +1126,24 @@ func (p *notificationPopup) kick() {
 		}
 		p.anim = nil
 		now := time.Now()
+		if p.switchTarget != "" && now.Sub(p.switchAt) >= panelDuration(navigationOut) {
+			action := p.switchTarget
+			p.switchTarget = ""
+			p.revealAt = now
+			if action == "history" {
+				p.openHistory()
+			} else {
+				id := strings.TrimPrefix(action, "note:")
+				if selectedNoteIndex(p.model.rows, id) >= 0 {
+					p.openNote(id)
+				} else {
+					p.openHistory()
+				}
+			}
+			if seq != p.animationID {
+				return
+			}
+		}
 		if p.releaseAction != "" && (p.reduce || now.Sub(p.pressAt) >= 90*time.Millisecond) {
 			action := p.releaseAction
 			p.releaseAction = ""
@@ -971,7 +1166,7 @@ func (p *notificationPopup) kick() {
 			}
 			p.removedLast = len(p.model.rows) == 1
 			p.hover = ""
-			p.oldHover = ""
+			clear(p.tracks)
 			p.removing = ""
 			if p.removeLocal != nil {
 				p.removeLocal(id)
@@ -988,16 +1183,20 @@ func (p *notificationPopup) kick() {
 			p.finishHide()
 			return
 		}
-		p.placeFrame(f, false)
-		if !p.closing && (p.removing != "" || !p.rowsAt.IsZero() && now.Sub(p.rowsAt) < panelDuration(islandExpand)+50*time.Millisecond || p.releaseAction != "" || p.pressed != "" || now.Sub(p.hoverAt) < 200*time.Millisecond || now.Sub(p.pressAt) < 200*time.Millisecond || now.Sub(p.scroll.at) < p.scroll.duration+50*time.Millisecond || !moving) {
+		// Do not recompose the full layered backdrop for every wheel delta.
+		if p.history || moving || p.frame != f || p.closing || p.currentAlpha < 1 || panelConnection.moving(now, p.reduce) || p.reading.at.IsZero() || now.Sub(p.reading.at) > p.reading.duration {
+			p.placeFrame(f, false)
+		}
+		if !p.closing && (p.removing != "" || !p.rowsAt.IsZero() && now.Sub(p.rowsAt) < panelDuration(islandExpand)+50*time.Millisecond || p.releaseAction != "" || p.pressed != "" || now.Sub(p.hoverAt) < noticeHoverTime || now.Sub(p.pressAt) < 200*time.Millisecond || now.Sub(p.scroll.at) < p.scroll.duration+50*time.Millisecond || !moving) {
 			p.surface.Invalidate()
 		}
-		content := !p.reduce && !p.contentAt.IsZero() && now.Sub(p.contentAt) < panelDuration(islandCenter)
+		content := !p.reduce && !p.contentAt.IsZero() && now.Sub(p.contentAt) < panelDuration(noticeReveal)
 		rows := p.history && !p.reduce && !p.rowsAt.IsZero() && now.Sub(p.rowsAt) < panelDuration(islandExpand)
-		hover := !p.reduce && !p.hoverAt.IsZero() && now.Sub(p.hoverAt) < 150*time.Millisecond
+		hover := !p.reduce && !p.hoverAt.IsZero() && now.Sub(p.hoverAt) < noticeHoverTime
 		pressedMoving := p.pressed != "" && !p.reduce && now.Sub(p.pressAt) < 90*time.Millisecond
 		_, scrolling := p.scroll.sample(now)
-		if scrolling || moving || panelConnection.moving(now, p.reduce) || content || rows || hover || pressedMoving || p.removing != "" || p.releaseAction != "" {
+		reading := !p.history && p.positionBody(now)
+		if p.switchTarget != "" || reading || scrolling || moving || panelConnection.moving(now, p.reduce) || content || rows || hover || pressedMoving || p.removing != "" || p.releaseAction != "" {
 			p.anim = time.AfterFunc(max(time.Millisecond, 15*time.Millisecond-time.Since(now)), func() { p.owner.Synchronize(step) })
 		}
 	}
@@ -1012,27 +1211,7 @@ func (p *notificationPopup) setInterior(c noticeContour, w, h int32, dpi int) {
 		return
 	}
 	bands := popupInterior(c, w, h, float64(dpi)/96)
-	var region uintptr
-	if len(bands) > 0 {
-		data := make([]int32, 8+4*len(bands))
-		data[0], data[1], data[2], data[3] = 32, 1, int32(len(bands)), int32(16*len(bands))
-		data[4], data[5], data[6], data[7] = w, h, 0, 0
-		for i, r := range bands {
-			j := 8 + i*4
-			data[j], data[j+1], data[j+2], data[j+3] = r.left, r.top, r.right, r.bottom
-			data[4], data[5] = min(data[4], r.left), min(data[5], r.top)
-			data[6], data[7] = max(data[6], r.right), max(data[7], r.bottom)
-		}
-		region, _, _ = windows.NewLazySystemDLL("gdi32.dll").NewProc("ExtCreateRegion").Call(0, uintptr(len(data)*4), uintptr(unsafe.Pointer(&data[0])))
-	}
-	if region == 0 {
-		region, _, _ = windows.NewLazySystemDLL("gdi32.dll").NewProc("CreateRectRgn").Call(0, 0, 0, 0)
-	}
-	if region == 0 {
-		return
-	}
-	if ok, _, _ := dropUser.NewProc("SetWindowRgn").Call(uintptr(p.win.Handle()), region, 1); ok == 0 {
-		win.DeleteObject(win.HGDIOBJ(region))
+	if !setPanelBands(p.win.Handle(), bands, w, h) {
 		return
 	}
 	p.regionDPI, p.regionWidth, p.regionHeight, p.regionContour = dpi, int(w), int(h), c
@@ -1045,10 +1224,14 @@ func (p *notificationPopup) placeFrame(f islandFrame, show bool) {
 	if work.Right <= work.Left || work.Bottom <= work.Top {
 		return
 	}
-	dpi := panelEffectiveDPI(max(96, p.win.DPI()), work)
+	dpi := panelDPIFor(max(96, p.win.DPI()), work, p.dockMode())
 	changedDPI := p.fontDPI != dpi
 	if changedDPI {
 		p.ensureFonts()
+		if !p.history {
+			p.measureBody()
+			p.height = p.layout.height
+		}
 	}
 	scale := float64(dpi) / 96
 	w, height := int32(math.Round(float64(p.width)*scale)), int32(math.Round(float64(p.height)*scale))
@@ -1058,13 +1241,17 @@ func (p *notificationPopup) placeFrame(f islandFrame, show bool) {
 	if w <= 0 || height <= 0 {
 		return
 	}
-	x, y := panelMid(work, p.win.DPI())-w/2, work.Top
+	x, y := panelMidFor(work, p.win.DPI(), p.dockMode())-w/2, work.Top
 	targetW := float64(w) / scale
 	c := appearance.flowContour(f.W, min(f.H, float64(work.Bottom-work.Top)/scale), f.Card)
 	alpha := max(0, min(1, f.Card))
 	playerOpacity, badgeOpacity, sourceOpacity := 0., 0., 0.
 	if p.closing {
 		old, next := contentBlend(float64(time.Since(p.handoffAt)) / float64(panelDuration(islandClose)))
+		if p.toBadge {
+			d := panelDuration(islandClose)
+			next, old = noticeLayers(d-time.Since(p.handoffAt), d)
+		}
 		if p.reduce {
 			old, next = 0, 1
 		}
@@ -1076,7 +1263,12 @@ func (p *notificationPopup) placeFrame(f islandFrame, show bool) {
 			badgeOpacity = next
 		}
 	} else if (p.fromPlayer || p.sourceBadge || p.sourceEvent != nil) && !p.reduce {
-		old, next := contentBlend(float64(time.Since(p.handoffAt)) / float64(panelDuration(islandCenter)))
+		elapsed, d := time.Since(p.handoffAt), panelDuration(noticeReveal)
+		old, next := noticeLayers(elapsed, d)
+		if p.fromPlayer {
+			next = revealAmount(elapsed, d)
+			old = 1 - next
+		}
 		alpha = next
 		if p.fromPlayer {
 			playerOpacity = old
@@ -1087,7 +1279,14 @@ func (p *notificationPopup) placeFrame(f islandFrame, show bool) {
 		}
 	}
 	if !p.reduce && !p.contentAt.IsZero() && !p.closing && !p.fromPlayer && !p.sourceBadge && p.sourceEvent == nil {
-		alpha *= .72 + .28*smoothStep(float64(time.Since(p.contentAt))/float64(panelDuration(islandCenter)))
+		alpha *= .72 + .28*smoothStep(float64(time.Since(p.contentAt))/float64(panelDuration(noticeReveal)))
+	}
+	if !p.reduce && !p.closing {
+		if p.switchTarget != "" {
+			alpha *= 1 - islandEase(float64(time.Since(p.switchAt))/float64(panelDuration(navigationOut)))
+		} else if !p.revealAt.IsZero() {
+			alpha *= revealAmount(time.Since(p.revealAt), panelDuration(noticeReveal)*3/4)
+		}
 	}
 	p.currentAlpha = alpha
 
@@ -1119,6 +1318,9 @@ func (p *notificationPopup) placeFrame(f islandFrame, show bool) {
 			}
 		}
 		ratio := 1.0
+		if !p.closing && p.sourceScale > 0 {
+			ratio = morphMix(p.sourceScale/scale, 1, alpha)
+		}
 		if p.paintBadge != nil && badgeOpacity > .005 {
 			p.paintBadge(l, mid, c.w, c.h, badgeOpacity, ratio)
 		}
@@ -1158,6 +1360,7 @@ func (p *notificationPopup) placeFrame(f islandFrame, show bool) {
 		blend := [4]byte{0, 0, byte(math.Round(float64(appearance.Opacity) * 2.55)), 1}
 		if ok, _, _ := edgeUpdate.Call(uintptr(p.backdrop), 0, uintptr(unsafe.Pointer(&dst)), uintptr(unsafe.Pointer(&size)), uintptr(l.dc), uintptr(unsafe.Pointer(&src)), 0, uintptr(unsafe.Pointer(&blend)), 2); ok != 0 {
 			win.SetWindowPos(p.backdrop, h, 0, 0, 0, 0, win.SWP_NOACTIVATE|win.SWP_NOMOVE|win.SWP_NOSIZE|win.SWP_SHOWWINDOW)
+			p.shadow.show(p.backdrop, dst, bw, scale, c, bgAlpha)
 		}
 	}
 	p.setInterior(c, w, height, dpi)
@@ -1180,11 +1383,11 @@ func (p *notificationPopup) placeFrame(f islandFrame, show bool) {
 func (p *notificationPopup) hit(px, py int) string {
 	dpi := p.layoutDPI()
 	inside := func(left, top, w, h int) bool { return panelHit(px, py, left, top, w, h, dpi) }
-	if (p.history && !p.mediaView && inside(p.width-46, 8, 32, 28)) || ((!p.history || p.mediaView) && inside(p.width-45, 13, 32, 34)) {
-		return "close"
+	if !p.history && p.reading.limit() > 0 && inside(p.width-19, p.layout.bodyY, 18, p.layout.bodyH) {
+		return "thumb"
 	}
 	if p.mediaView {
-		if inside(p.width-84, 13, 32, 34) {
+		if inside(p.width-45, 13, 32, 34) {
 			return "history"
 		}
 		for i, a := range []string{"prev", p.mediaToggle(), "next"} {
@@ -1194,15 +1397,15 @@ func (p *notificationPopup) hit(px, py int) string {
 		}
 		return ""
 	}
-	if p.history && p.media.Session != "" && inside(p.width-120, 8, 32, 28) {
+	if p.history && p.media.Session != "" && inside(p.width-83, 8, 32, 28) {
 		return "media"
 	}
-	if p.history && inside(p.width-83, 8, 32, 28) {
+	if p.history && inside(p.width-46, 8, 32, 28) {
 		return "clear"
 	}
 	if !p.history {
-		if inside(p.width-84, 13, 32, 34) {
-			return "history"
+		if action := detailActionAt(px, py, p.width, dpi, p.selected); action != "" {
+			return action
 		}
 		if p.canReply() && inside(p.width-62, p.layout.replyY+4, 42, 37) && strings.TrimSpace(p.input.Text()) != "" {
 			return "send"
@@ -1228,7 +1431,34 @@ func (p *notificationPopup) hit(px, py int) string {
 	return ""
 }
 func (p *notificationPopup) click(action string) {
+	p.lastActivity = time.Now()
 	if p.closing || p.removing != "" {
+		return
+	}
+	if strings.HasPrefix(action, "dismiss:") {
+		id := detailDismissID(action, p.selected, p.history, p.mediaView)
+		if id == "" || p.removeLocal == nil || selectedNoteIndex(p.model.rows, id) < 0 {
+			return
+		}
+		// refresh() runs synchronously. Keep the closing card intact while
+		// syncing the badge and prevent automatic selection of another row.
+		p.frozenRows = append([]Note{}, p.model.rows...)
+		p.frozenSelected = id
+		p.closing = true
+		p.removeLocal(id)
+		p.closing = false
+		p.hide()
+		delete(p.drafts, id)
+		delete(p.results, id)
+		delete(p.pending, id)
+		return
+	}
+	if !p.reduce && (action == "history" || strings.HasPrefix(action, "note:") && p.localActions[strings.TrimPrefix(action, "note:")] == nil) {
+		if p.switchTarget == "" {
+			p.switchTarget = action
+			p.switchAt = time.Now()
+			p.kick()
+		}
 		return
 	}
 	if strings.HasPrefix(action, "remove:") {
@@ -1253,8 +1483,7 @@ func (p *notificationPopup) click(action string) {
 	switch action {
 	case "media":
 		p.openMedia()
-	case "close":
-		p.hide()
+
 	case "clear":
 		// Commit now so arrivals during the closing animation survive.
 		if p.clearLocal != nil {
@@ -1298,7 +1527,12 @@ func (p *notificationPopup) paintHistoryRow(c *walk.Canvas, x, y, w, h int, col 
 			p.rowTextures = map[historyTextureKey]*walk.Bitmap{}
 		}
 		buf := edgeBuffer{make([]uint32, pw*ph), pw, ph, scale}
-		buf.box(float64(pw)/2/scale, float64(ph)/2/scale, float64(pw)/scale, float64(ph)/scale, 15, col, 1)
+		buf.box(float64(pw)/2/scale, float64(ph)/2/scale, float64(pw)/scale, float64(ph)/scale, min(float64(w)/2, float64(h)/2, func() float64 {
+			if h == 45 || w == h {
+				return 24
+			}
+			return 15
+		}()), col, 1)
 		im := image.NewRGBA(image.Rect(0, 0, pw, ph))
 		for i, v := range buf.pix {
 			im.Pix[i*4] = byte(v >> 16)
@@ -1319,30 +1553,70 @@ func (p *notificationPopup) paintMaterial(c *walk.Canvas) {
 	dpi := p.layoutDPI()
 	scale := float64(dpi) / 96
 	ph := max(1, int(math.Round(float64(p.height)*scale)))
-	frameH := p.frame.H
-	if frameH <= 0 {
-		frameH = float64(p.height)
-	}
+	// The backdrop follows the animated contour. The clipped native
+	// foreground always uses the final layout, including its material.
+	frameH := float64(p.height)
+	contour := appearance.flowContour(float64(p.width), frameH, 1)
 	key := struct {
-		h, dpi int
-		shapeH float64
-		bg     uint32
-		theme  string
-	}{ph, dpi, frameH, appearance.Background, appearance.Theme}
+		h, dpi, bodyY, bodyH int
+		history              bool
+		shapeH               float64
+		bg                   uint32
+		theme                string
+		style                dockStyle
+		accent               uint32
+		contour              noticeContour
+	}{ph, dpi, p.layout.bodyY, p.layout.bodyH, p.history, frameH, appearance.Background, appearance.Theme, appearance.dockStyle, appearance.Accent, contour}
 	if p.gradient == nil || p.gradientKey != key {
-		im := image.NewRGBA(image.Rect(0, 0, 1, ph))
+		pw := 1
+		if appearance.lit() {
+			pw = max(1, panelPixels(p.width, dpi))
+		}
+		im := image.NewRGBA(image.Rect(0, 0, pw, ph))
+		pix := make([]uint32, pw*ph)
 		for y := 0; y < ph; y++ {
-			v := appearance.materialColor((float64(y) + .5) / max(1, frameH*scale))
-			im.Pix[4*y] = byte(v >> 16)
-			im.Pix[4*y+1] = byte(v >> 8)
-			im.Pix[4*y+2] = byte(v)
-			im.Pix[4*y+3] = 255
+			v := appearance.materialColor(min(1, (float64(y)+.5)/max(1, frameH*scale)))
+			for x := 0; x < pw; x++ {
+				pix[y*pw+x] = 0xff000000 | v
+			}
+		}
+		if pw > 1 {
+			appearance.optics(edgeBuffer{pix, pw, ph, scale}, float64(pw)/2/scale, contour, 1)
+		}
+		for i, v := range pix {
+			im.Pix[4*i] = byte(v >> 16)
+			im.Pix[4*i+1] = byte(v >> 8)
+			im.Pix[4*i+2] = byte(v)
+			im.Pix[4*i+3] = 255
 		}
 		if b, err := walk.NewBitmapFromImageForDPI(im, dpi); err == nil {
 			if p.gradient != nil {
 				p.gradient.Dispose()
 			}
 			p.gradient, p.gradientKey = b, key
+			// The read-only native EDIT inherits a brush anchored to its viewport.
+			// Preserve the original material behind the text during selection and scroll.
+			if !p.history && p.layout.bodyH > 0 {
+				r := p.pixelRect(20, p.layout.bodyY, p.width-40, p.layout.bodyH)
+				if pw == 1 {
+					r.X = 0
+					r.Width = 1
+				}
+				bg := image.NewRGBA(image.Rect(0, 0, max(1, r.Width), max(1, r.Height)))
+				draw.Draw(bg, bg.Bounds(), im, image.Pt(r.X, r.Y), draw.Src)
+				if tile, err := walk.NewBitmapFromImageForDPI(bg, dpi); err == nil {
+					if brush, err := walk.NewBitmapBrush(tile); err == nil {
+						p.viewport.SetBackground(brush)
+						if p.bodyTexture != nil {
+							p.bodyTexture.Dispose()
+						}
+						p.bodyTexture = tile
+						p.details.Invalidate()
+					} else {
+						tile.Dispose()
+					}
+				}
+			}
 		}
 	}
 	if p.gradient != nil {
@@ -1363,19 +1637,8 @@ func (p *notificationPopup) paint(c *walk.Canvas, _ walk.Rectangle) error {
 	round := func(b walk.Brush, x, y, width, height, r int) {
 		c.FillRoundedRectanglePixels(b, p.pixelRect(x, y, width, height), walk.Size{Width: panelPixels(r, p.layoutDPI()), Height: panelPixels(r, p.layoutDPI())})
 	}
-	hoverAmount := func(action string) float64 {
-		q := 1.0
-		if !p.reduce && !p.hoverAt.IsZero() {
-			q = islandEase(float64(time.Since(p.hoverAt)) / float64(150*time.Millisecond))
-		}
-		if p.hover == action {
-			return q
-		}
-		if p.oldHover == action {
-			return 1 - q
-		}
-		return 0
-	}
+	hoverNow := time.Now()
+	hoverAmount := func(action string) float64 { return p.tracks.value(hoverNow, action, p.reduce) }
 	hoverRound := func(amount float64, x, y, w, h, r int) {
 		if amount <= 0 {
 			round(p.card, x, y, w, h, r)
@@ -1406,18 +1669,37 @@ func (p *notificationPopup) paint(c *walk.Canvas, _ walk.Rectangle) error {
 		}
 		i := int(math.Round(compress))
 		kind := action
-		if strings.HasPrefix(kind, "remove:") {
+		if strings.HasPrefix(kind, "remove:") || strings.HasPrefix(kind, "dismiss:") {
 			kind = "close"
 		}
-		if kind == "clear" || kind == "history" || kind == "close" || kind == "media" {
+		if kind == "send" || kind == "clear" || kind == "history" || kind == "close" || kind == "media" {
 			scale := float64(p.layoutDPI()) / 96
 			px := func(v int) int { return int(math.Round(float64(v) * scale)) }
 			pw, ph := px(width), px(height)
 			if pw > 0 && ph > 0 {
+				dst := walk.Rectangle{X: px(x), Y: px(y), Width: pw, Height: ph}
+				static := kind != "send" && compress == 0 && hoverAmount(action) == 0
+				key := popupGlyphKey{kind, pw, ph, p.layoutDPI(), appearance.Text}
+				if static {
+					if bitmap := p.glyphs[key]; bitmap != nil {
+						c.DrawBitmapWithOpacityPixels(bitmap, dst, byte(math.Round(255*rowOpacity)))
+						return
+					}
+				}
 				buf := edgeBuffer{make([]uint32, pw*ph), pw, ph, scale}
 				cx, cy := float64(pw)/2/scale, float64(ph)/2/scale
-				buf.box(cx, cy, float64(width-2*i), float64(height-2*i), 10, appearance.historyHoverColor(), max(hoverAmount(action), compress/2))
-				playerGlyph(buf, kind, cx, cy, appearance.Text, 1)
+				if kind == "send" {
+					bg, fg := appearance.button(), appearance.muted()
+					if strings.TrimSpace(p.input.Text()) != "" {
+						bg, fg = appearance.Accent, appearance.Background
+					}
+					size := float64(width - 2*i)
+					buf.box(cx, cy, size, size, size/2, edgeTint(bg, appearance.Text, .09*hoverAmount(action)), 1)
+					playerGlyph(buf, kind, cx, cy, fg, 1)
+				} else {
+					buf.box(cx, cy, float64(width-2*i), float64(height-2*i), 10, appearance.historyHoverColor(), max(hoverAmount(action), compress/2))
+					playerGlyph(buf, kind, cx, cy, appearance.Text, 1)
+				}
 				img := image.NewRGBA(image.Rect(0, 0, pw, ph))
 				for k, v := range buf.pix {
 					img.Pix[k*4] = byte(v >> 16)
@@ -1426,8 +1708,15 @@ func (p *notificationPopup) paint(c *walk.Canvas, _ walk.Rectangle) error {
 					img.Pix[k*4+3] = byte(v >> 24)
 				}
 				if bmp, err := walk.NewBitmapFromImageForDPI(img, p.layoutDPI()); err == nil {
-					c.DrawBitmapWithOpacityPixels(bmp, walk.Rectangle{X: px(x), Y: px(y), Width: pw, Height: ph}, byte(math.Round(255*rowOpacity)))
-					bmp.Dispose()
+					c.DrawBitmapWithOpacityPixels(bmp, dst, byte(math.Round(255*rowOpacity)))
+					if static && len(p.glyphs) < 12 {
+						if p.glyphs == nil {
+							p.glyphs = map[popupGlyphKey]*walk.Bitmap{}
+						}
+						p.glyphs[key] = bmp
+					} else {
+						bmp.Dispose()
+					}
 					return
 				}
 			}
@@ -1456,12 +1745,10 @@ func (p *notificationPopup) paint(c *walk.Canvas, _ walk.Rectangle) error {
 			txt(label, p.bold, mdColor(edgeTint(appearance.Background, appearance.Accent, rowOpacity)), x, y, size, size, walk.TextCenter)
 		}
 	}
-	if !p.history || p.mediaView {
-		pill("×", "close", w-45, 13, 32, 34)
-	}
+
 	if p.mediaView {
 		txt("♪", p.bold, p.ink, 18, 16, 32, 30, 0)
-		pill("≡", "history", w-84, 13, 32, 34)
+		pill("≡", "history", w-45, 13, 32, 34)
 		round(p.card, 17, 48, w-34, 76, 18)
 		title := p.media.Title
 		if title == "" {
@@ -1494,10 +1781,10 @@ func (p *notificationPopup) paint(c *walk.Canvas, _ walk.Rectangle) error {
 		rows := p.visibleRows()
 		txt(fmt.Sprintf("≡  %d", len(rows)), p.font, p.secondary, 20, 8, 100, 28, 0)
 		if p.media.Session != "" {
-			pill("♪", "media", w-120, 8, 32, 28)
+			pill("♪", "media", w-83, 8, 32, 28)
 		}
-		pill("⌫", "clear", w-83, 8, 32, 28)
-		pill("×", "close", w-46, 8, 32, 28)
+		pill("⌫", "clear", w-46, 8, 32, 28)
+
 		if len(rows) == 0 && !p.closing {
 			txt(localText("Нет уведомлений"), p.font, p.secondary, 18, 43, w-36, 44, walk.TextCenter)
 		}
@@ -1519,7 +1806,7 @@ func (p *notificationPopup) paint(c *walk.Canvas, _ walk.Rectangle) error {
 			}
 			hhpx := 52
 			hot := max(hoverAmount("note:"+n.ID), hoverAmount("remove:"+n.ID))
-			col := edgeTint(appearance.historyCardColor(), appearance.historyHoverColor(), hot)
+			col := edgeTint(appearance.historyCardColor(), edgeTint(appearance.historyHoverColor(), appearance.Accent, .09), hot)
 			p.paintHistoryRow(c, 17, y, w-34, int(math.Round(52*hh)), col, alpha*.90)
 
 			rowOpacity = alpha
@@ -1570,10 +1857,7 @@ func (p *notificationPopup) paint(c *walk.Canvas, _ walk.Rectangle) error {
 			thumb := max(24., vh*float64(popupHistoryVisibleRows)/float64(len(rows)))
 			yy := float64(popupHistoryTop) + (vh-thumb)*max(0, min(1, offset/maxOffset))
 			col := edgeTint(appearance.Background, appearance.Text, .36)
-			if brush, err := walk.NewSolidColorBrush(mdColor(col)); err == nil {
-				round(brush, w-10, int(math.Round(yy)), 3, int(math.Round(thumb)), 3)
-				brush.Dispose()
-			}
+			p.paintHistoryRow(c, w-11, int(math.Round(yy)), 3, int(math.Round(thumb)), col, 1)
 		}
 		return nil
 	}
@@ -1582,27 +1866,24 @@ func (p *notificationPopup) paint(c *walk.Canvas, _ walk.Rectangle) error {
 		return nil
 	}
 	title, _ := noticeText(n, true)
-	icon(n, 18, 19, 34)
-	txt(title, p.bold, p.ink, 64, 15, w-158, 24, 0)
-	txt(time.UnixMilli(n.Time).Local().Format("15:04"), p.small, p.secondary, 64, 39, w-158, 16, 0)
-	pill("≡", "history", w-84, 13, 32, 34)
+	if y, thumb := p.reading.thumb(time.Now(), p.layout.bodyH); thumb > 0 {
+		hot := hoverAmount("thumb")
+		sw := 3 + int(math.Round(2*hot))
+		p.paintHistoryRow(c, w-9-sw, p.layout.bodyY+y, sw, thumb, appearance.Accent, .54+.46*hot)
+	}
+	icon(n, 20, 17, 36)
+	txt(title, p.bold, p.ink, 68, 13, w-155, 24, 0)
+	txt(time.UnixMilli(n.Time).Local().Format("15:04"), p.small, p.secondary, 68, 38, w-155, 19, 0)
+	pill("≡", "history", w-81, 13, 32, 34)
+	if n.ID != "" {
+		pill("×", "dismiss:"+n.ID, w-45, 13, 32, 34)
+	}
 	if p.title != "" {
-		txt(p.title, p.bold, p.ink, 18, p.layout.titleY, w-36, 26, 0)
+		txt(p.title, p.bold, p.ink, 20, p.layout.titleY, w-40, 26, 0)
 	}
 	if p.canReply() {
-		round(p.card, 18, p.layout.replyY, w-36, 45, 24)
-		b := p.mutedBrush
-		ink := p.secondary
-		if strings.TrimSpace(p.input.Text()) != "" {
-			b = p.accent
-			ink = p.accentInk
-		}
-		shrink := 0
-		if p.pressed == "send" && !p.reduce {
-			shrink = int(math.Round(2 * smoothStep(float64(time.Since(p.pressAt))/float64(90*time.Millisecond))))
-		}
-		round(b, w-62+shrink, p.layout.replyY+4+shrink, 42-2*shrink, 37-2*shrink, 22)
-		txt("➤", p.bold, ink, w-62, p.layout.replyY+4, 42, 37, walk.TextCenter)
+		p.paintHistoryRow(c, 18, p.layout.replyY, w-36, 45, appearance.historyCardColor(), 1)
+		pill("↑", "send", w-59, p.layout.replyY+4, 37, 37)
 	}
 	if status := p.results[p.selected]; status != "" {
 		p.drawText(c, status, p.small, p.secondary, 19, p.layout.statusY, w-38, 35, walk.TextNoPrefix|walk.TextWordbreak|walk.TextEndEllipsis)
@@ -1633,7 +1914,9 @@ func (p *notificationPopup) applyAppearance() {
 	p.backColor = appearance.Background
 	p.width = popupWidth
 	p.content.SetBackground(p.bg)
-	p.details.SetBackground(p.bg)
+	p.viewport.SetBackground(p.bg)
+	p.gradientKey.h = -1
+	p.details.SetBackground(walk.NullBrush())
 	p.details.SetTextColor(p.ink)
 	p.input.SetBackground(p.card)
 	p.input.SetTextColor(p.ink)
@@ -1660,4 +1943,50 @@ func (p *notificationPopup) applyAppearance() {
 		p.positionControls()
 		p.surface.Invalidate()
 	}
+}
+
+func setPanelBands(hwnd win.HWND, bands []popupBand, w, h int32) bool {
+	var region uintptr
+	if len(bands) > 0 {
+		data := make([]int32, 8+4*len(bands))
+		data[0], data[1], data[2], data[3] = 32, 1, int32(len(bands)), int32(16*len(bands))
+		data[4], data[5], data[6], data[7] = w, h, 0, 0
+		for i, r := range bands {
+			j := 8 + i*4
+			data[j], data[j+1], data[j+2], data[j+3] = r.left, r.top, r.right, r.bottom
+			data[4], data[5] = min(data[4], r.left), min(data[5], r.top)
+			data[6], data[7] = max(data[6], r.right), max(data[7], r.bottom)
+		}
+		region, _, _ = windows.NewLazySystemDLL("gdi32.dll").NewProc("ExtCreateRegion").Call(0, uintptr(len(data)*4), uintptr(unsafe.Pointer(&data[0])))
+	}
+	if region == 0 && len(bands) == 0 {
+		region, _, _ = windows.NewLazySystemDLL("gdi32.dll").NewProc("CreateRectRgn").Call(0, 0, 0, 0)
+	}
+	if region == 0 {
+		return false
+	}
+	if ok, _, _ := dropUser.NewProc("SetWindowRgn").Call(uintptr(hwnd), region, 1); ok == 0 {
+		win.DeleteObject(win.HGDIOBJ(region))
+		return false
+	}
+	return true
+}
+
+func (p *notificationPopup) releaseFrameBuffers() {
+	for _, v := range p.glyphs {
+		v.Dispose()
+	}
+	p.glyphs = nil
+	if p.model != nil {
+		for _, v := range p.model.icons {
+			v.Dispose()
+		}
+		clear(p.model.icons)
+	}
+	p.backLayer.free()
+	p.playerMask.free()
+	for _, b := range p.rowTextures {
+		b.Dispose()
+	}
+	p.rowTextures = nil
 }

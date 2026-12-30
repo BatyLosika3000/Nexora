@@ -14,7 +14,7 @@ type mediaSnapshot struct {
 	Duration, Position                           int64
 	Speed                                        float64
 	CanSeek                                      bool
-	Session, App, Title, Artist, Cover           string
+	Session, App, Title, Artist, Cover, CoverID  string
 	Volume                                       int
 	CanVolume                                    bool
 	Playing, CanPrev, CanNext, CanPlay, CanPause bool
@@ -67,10 +67,19 @@ func (s *Server) updateMedia(m mediaSnapshot) {
 		m.Volume = 0
 		m.CanVolume = false
 	}
+	if len(m.CoverID) != 36 {
+		m.CoverID = ""
+	}
+	if m.Cover == "" && m.CoverID != "" && m.Session == s.media.Session && m.CoverID == s.media.CoverID {
+		m.Cover = s.media.Cover
+	}
 	if m.Cover != s.media.Cover && m.Cover != "" {
 		if !validCover(m.Cover) {
 			m.Cover = ""
 		}
+	}
+	if m.Cover == "" {
+		m.CoverID = ""
 	}
 	if m.Session != s.media.Session {
 		s.mediaPending = mediaCommand{}
@@ -102,6 +111,9 @@ func (s *Server) enqueueMedia(session, action string) bool {
 	return true
 }
 func (s *Server) mediaReply(out map[string]string) map[string]string {
+	if s.media.CoverID != "" {
+		out["CoverAck"] = s.media.CoverID
+	}
 	cmd := s.mediaPending
 	s.mediaPending = mediaCommand{}
 	if cmd.id != "" && time.Now().Before(cmd.until) && cmd.session == s.media.Session && s.media.allows(cmd.action) {

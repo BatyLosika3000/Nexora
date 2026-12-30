@@ -17,7 +17,7 @@ public final class Personal extends Application {
   if(id.isEmpty()){id=UUID.randomUUID().toString();prefs.edit().putString("install",id).apply();}
 
  }
- static byte[] identify(byte[] payload)throws Exception{
-  return new JSONObject(new String(payload,"UTF-8")).put("Install",id).put("Model",Build.MODEL).toString().getBytes("UTF-8");
+ static byte[] identify(JSONObject payload)throws Exception{
+  return payload.put("Install",id).put("Model",Build.MODEL).toString().getBytes("UTF-8");
  }
 }

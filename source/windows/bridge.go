@@ -5,6 +5,9 @@ import (
 )
 
 type Beacon struct {
+	LANLocal                                                      string `json:"-"`
+	LanTicket                                                     string
+	LanProbe                                                      bool
 	LANPeer                                                       string `json:"-"`
 	LAN                                                           bool
 	WakeLinked, EventRadio, PersistentRadio                       bool

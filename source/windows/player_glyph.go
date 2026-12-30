@@ -8,6 +8,14 @@ func playerGlyph(b edgeBuffer, a string, x, y float64, col uint32, op float64) {
 		b.strokePath([]edgePoint{{x + x1, y + y1}, {x + x2, y + y2}}, 1.8, col, op)
 	}
 	switch a {
+	case "send":
+		line(0, 7, 0, -7)
+		line(-6, -1, 0, -7)
+		line(0, -7, 6, -1)
+	case "reply":
+		line(-7, -2, -2, -7)
+		line(-7, -2, -2, 3)
+		b.strokePath([]edgePoint{{x - 7, y - 2}, {x + 1, y - 2}, {x + 4, y - 1.6}, {x + 6, y}, {x + 7, y + 2.5}, {x + 7, y + 6}}, 1.8, col, op)
 	case "history":
 		for _, v := range []float64{-5, 0, 5} {
 			line(-7, v, 7, v)

@@ -73,3 +73,47 @@ func edgeFlight(t float64) (lift, shrink, glow float64) {
 	u := t * t * t * (t*(t*6-15) + 10)
 	return 1.22 * u, 1 - .40*u, math.Sin(math.Pi * t)
 }
+
+// Crossfade the visible content independently of geometry. A quick reversal
+// starts with the actual on-screen weights, including an unfinished handoff.
+type zoneStage int
+
+const (
+	zoneSource zoneStage = iota
+	zoneReady
+	zoneProgressCard
+	zoneOutcome
+	zoneReturn
+)
+
+type zoneWeights [5]float64
+type zoneBlend struct {
+	from     zoneWeights
+	target   zoneStage
+	at       time.Time
+	duration time.Duration
+}
+
+func (m zoneBlend) sample(now time.Time) (zoneWeights, bool) {
+	q := 1.
+	if m.duration > 0 {
+		q = islandEase(float64(now.Sub(m.at)) / float64(m.duration))
+	}
+	out := m.from
+	for i := range out {
+		out[i] *= 1 - q
+	}
+	out[m.target] += q
+	return out, q < 1
+}
+func (m *zoneBlend) set(now time.Time, to zoneStage, d time.Duration, reduce bool) {
+	if reduce {
+		*m = zoneBlend{target: to}
+		return
+	}
+	if m.target == to {
+		return
+	}
+	old, _ := m.sample(now)
+	*m = zoneBlend{from: old, target: to, at: now, duration: d}
+}

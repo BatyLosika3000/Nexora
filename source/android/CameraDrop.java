@@ -26,6 +26,10 @@ final class CameraDrop extends View {
  private final String id;
  private final float density;
  private final Palette palette;
+ private final DockStyle style=DockStyle.load();
+ private final DockArt art=new DockArt();
+ private final int centre;
+ private float cardScale;
  private final int cx,cy,radius,statusBarBottom;
  private float fill, expansion,targetFill;
  private boolean done,attached,unread,linkItem,compact,collapsing;
@@ -50,30 +54,10 @@ final class CameraDrop extends View {
  static boolean awake(Context c){
   return c.getSystemService(PowerManager.class).isInteractive()&&!c.getSystemService(KeyguardManager.class).isKeyguardLocked();
  }
- static void adjust(Activity a){
-  android.widget.LinearLayout layout=new android.widget.LinearLayout(a);
-  layout.setOrientation(1);layout.setPadding(42,24,42,12);
-  String[] keys={"camera_y","camera_radius"};
-  String[] titles={Lang.t("Сдвиг вниз"),Lang.t("Изменение радиуса")};
-  android.widget.SeekBar[] bars=new android.widget.SeekBar[2];
-  for(int i=0;i<2;i++){
-   final int k=i;
-   android.widget.TextView label=new android.widget.TextView(a);layout.addView(label);
-   android.widget.SeekBar bar=new android.widget.SeekBar(a);layout.addView(bar);bars[i]=bar;
-   bar.setMax(i==0?32:16);
-   bar.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener(){
-    public void onStartTrackingTouch(android.widget.SeekBar b){}
-    public void onStopTrackingTouch(android.widget.SeekBar b){}
-    public void onProgressChanged(android.widget.SeekBar b,int v,boolean user){label.setText(titles[k]+" · "+(v-8)+" dp");}
-   });
-   int val=Personal.prefs.getInt(keys[i],0);bar.setProgress(8+val);label.setText(titles[i]+" · "+val+" dp");
-  }
-  new AlertDialog.Builder(a).setTitle(Lang.t("Кольцо камеры")).setView(layout)
-   .setPositiveButton(Lang.t("Применить"),(d,w)->{
-    Personal.prefs.edit().putInt(keys[0],bars[0].getProgress()-8).putInt(keys[1],bars[1].getProgress()-8).apply();
-    preview(a);
-   }).setNeutralButton(Lang.t("Сбросить"),(d,w)->{Personal.prefs.edit().remove(keys[0]).remove(keys[1]).apply();preview(a);})
-   .setNegativeButton(Lang.t("Отмена"),null).show();
+ static void adjust(Activity a){a.startActivity(new Intent(a,DockEditor.class));}
+ static void reload(Context c){
+  if(current!=null&&(current.done||current.id.startsWith("preview-")||!allowed(c)))stop();
+  if(!DockOverlay.editing){refreshUnread(c,false);}
  }
  static void preview(Activity a){
   if(!Settings.canDrawOverlays(a)){
@@ -81,7 +65,7 @@ final class CameraDrop extends View {
    catch(Exception ex){Toast.makeText(a,Lang.t("Разреши показ поверх других приложений в настройках"),1).show();}
    return;
   }
-  if(!allowed(a)){Toast.makeText(a,Lang.t("Включи обводку камеры"),0).show();return;}
+  if(!allowed(a)){Toast.makeText(a,DockStyle.tr("Включи верхний док","Enable the top dock"),0).show();return;}
   if(current!=null&&!current.done&&!current.id.startsWith("preview-"))return;
   String id="preview-"+SystemClock.uptimeMillis();
   start(a.getApplicationContext(),id,"wifi");
@@ -95,10 +79,10 @@ final class CameraDrop extends View {
   ui.post(()->{
    stop();
    try{
-    if(!allowed(c)||!awake(c))return;
+    if(!allowed(c)||!awake(c)||DockOverlay.editing)return;
     current=new CameraDrop(c,key);
     current.channel=validTransport(transport);
-    current.show();
+    current.show();DockOverlay.transfer(c,key,0);
    }catch(RuntimeException e){stop();android.util.Log.w("PhoneBridgeDrop","Overlay unavailable",e);}
   });
  }
@@ -108,10 +92,20 @@ final class CameraDrop extends View {
  static void refreshUnread(Context context,boolean banner){
   Context c=context.getApplicationContext();
   ui.post(()->{
-   if(!awake(c)||!allowed(c)||!c.getSharedPreferences("pb",0).getBoolean("automatic",false))return;
+   if(DockOverlay.editing||!awake(c)||!allowed(c)||!c.getSharedPreferences("pb",0).getBoolean("automatic",false))return;
    JSONObject e=DropInbox.newestUnread(c);
    if(current!=null&&!current.done)return;
-   if(e==null){if(current!=null&&current.unread)current.remove();return;}
+   if(e==null){
+    if(current!=null&&current.unread)current.remove();
+    if(current==null&&Hotspot.instance!=null&&DockStyle.load().on("idle",false)){
+     try{
+      CameraDrop v=new CameraDrop(c,"idle");
+      if(v.style.shape()==6)return;
+      current=v;v.done=true;v.compact=true;v.fill=1;v.show();ui.removeCallbacks(v.timeout);
+     }catch(RuntimeException ex){stop();}
+    }
+    return;
+   }
    String id=e.optString("ID");
    if(current!=null&&current.unread&&id.equals(current.id))return;
    stop();
@@ -124,6 +118,7 @@ final class CameraDrop extends View {
  static void finish(String key,String file,boolean ok){
   ui.post(()->{
    CameraDrop v=current;
+   if(v!=null&&key.equals(v.id))DockOverlay.clearMode(3);
    if(ok){
     Context c=v!=null?v.getContext():Hotspot.instance;
     if(v!=null&&key.equals(v.id)&&!v.done&&awake(v.getContext())&&allowed(v.getContext())){
@@ -148,7 +143,7 @@ final class CameraDrop extends View {
   setContentDescription(Lang.t("Предпросмотр уведомления"));
   setOnClickListener(view->{if(awake(getContext())&&openFolder(getContext()))remove();});
   drawResult(false,true);expandCard();setTouchable(true);
-  ui.postDelayed(collapse,6000);ui.postDelayed(timeout,10500);
+  ui.postDelayed(collapse,style.n("seconds",6)*1000L);ui.postDelayed(timeout,style.n("seconds",6)*1000L+4500);
  }
  void showUnread(JSONObject e,boolean banner){
   unread=true;linkItem="link".equals(e.optString("Kind"));name=e.optString("Name");String position=DropInbox.videoTime(e);if(linkItem&&!position.isEmpty())name=position+" · "+name;channel=validTransport(e.optString("Channel"));
@@ -159,7 +154,7 @@ final class CameraDrop extends View {
    boolean ok=linkItem?DropInbox.openLink(getContext(),e):openFolder(getContext());
    if(ok){remove();DropInbox.markViewed(getContext(),id);}
   });
-  if(banner){drawResult(false,true);expandCard();ui.postDelayed(collapse,6000);}
+  if(banner){drawResult(false,true);expandCard();ui.postDelayed(collapse,style.n("seconds",6)*1000L);}
   else{
    done=true;reveal=fill=targetFill=1;
    if(progress!=null)progress.cancel();
@@ -179,24 +174,23 @@ final class CameraDrop extends View {
   ui.removeCallbacks(missingCheck);ui.postDelayed(missingCheck,500);
  }
  void setTouchable(boolean on){
-  if(on)params.flags&=~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
-  else params.flags|=WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+  if(on&&style.shape()!=6&&!DockOverlay.editing){
+   params.flags&=~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;params.alpha=1f;
+  }else{
+   params.flags|=WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;params.alpha=.79f;
+  }
   try{wm.updateViewLayout(this,params);}catch(RuntimeException e){remove();}
  }
  private boolean addBanner(){
   if(bannerView!=null)return true;
   Banner card=new Banner(getContext());
-  int w=Math.min(dp(310),getResources().getDisplayMetrics().widthPixels-dp(16));
-  WindowManager.LayoutParams bp=new WindowManager.LayoutParams(w,dp(66),
-   WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-   WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN|WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
-   PixelFormat.TRANSLUCENT);
-  bp.gravity=Gravity.TOP|Gravity.CENTER_HORIZONTAL;bp.x=cx;bp.y=Math.max(statusBarBottom,cy+radius+dp(8));
+  WindowManager.LayoutParams bp=card.layout;
+  card.position(false);
   bp.layoutInDisplayCutoutMode=params.layoutInDisplayCutoutMode;
   if(Build.VERSION.SDK_INT>=30)bp.setFitInsetsTypes(0);
   bp.setTitle(Lang.t("Nexora · Получено"));
   card.setContentDescription(getContentDescription());
-  card.setOnClickListener(view->performClick());
+  card.setOnClickListener(view->performClick());card.setOnLongClickListener(view->performLongClick());
   try{wm.addView(card,bp);bannerView=card;return true;}catch(RuntimeException e){return false;}
  }
  private void removeBanner(){
@@ -207,10 +201,16 @@ final class CameraDrop extends View {
   invalidate();if(bannerView!=null)bannerView.invalidate();
  }
  void expandCard(){
+  DockOverlay.close();
   if(!addBanner()){compactNow();return;}
   if(expand!=null)expand.cancel();
-  expand=ValueAnimator.ofFloat(expansion,1);expand.setDuration(440);expand.setStartDelay(160);
-  expand.setInterpolator(new PathInterpolator(.2f,0f,.15f,1f));
+  expand=ValueAnimator.ofFloat(expansion,1);expand.setDuration(style.duration(CameraFlight.OPEN_MS));
+  expand.addListener(new AnimatorListenerAdapter(){
+   boolean cancelled;
+   public void onAnimationCancel(Animator a){cancelled=true;}
+   public void onAnimationEnd(Animator a){if(!cancelled&&attached&&bannerView!=null)bannerView.position(true);}
+  });
+  expand.setInterpolator(new LinearInterpolator());
   expand.addUpdateListener(a->{expansion=(float)a.getAnimatedValue();redraw();});
   expand.start();
  }
@@ -218,8 +218,9 @@ final class CameraDrop extends View {
   if(!attached||!unread||compact)return;
   collapsing=true;
   if(expand!=null)expand.cancel();
-  expand=ValueAnimator.ofFloat(expansion,0);expand.setDuration(420);
-  expand.setInterpolator(new PathInterpolator(.4f,0f,.2f,1f));
+  if(bannerView!=null)bannerView.position(false);
+  expand=ValueAnimator.ofFloat(expansion,0);expand.setDuration(style.duration(CameraFlight.CLOSE_MS));
+  expand.setInterpolator(new LinearInterpolator());
   expand.addUpdateListener(a->{expansion=(float)a.getAnimatedValue();redraw();});
   expand.addListener(new AnimatorListenerAdapter(){boolean cancelled;public void onAnimationCancel(Animator a){cancelled=true;}public void onAnimationEnd(Animator a){if(!cancelled&&attached)compactNow();}});
   expand.start();
@@ -232,7 +233,7 @@ final class CameraDrop extends View {
   invalidate();
  }
  CameraDrop(Context c,String key){
-  super(c);palette=BridgeStyle.palette(c);id=key;density=getResources().getDisplayMetrics().density;
+  super(c);palette=style.palette();setLayerType(LAYER_TYPE_SOFTWARE,null);id=key;density=getResources().getDisplayMetrics().density;
   wm=c.getSystemService(WindowManager.class);
   int width=getResources().getDisplayMetrics().widthPixels;
   int x=width/2,y=dp(15),rad=dp(11);
@@ -252,8 +253,15 @@ final class CameraDrop extends View {
     }
    }
   }
-  rad=Math.max(dp(6),rad+dp(Personal.prefs.getInt("camera_radius",0)));
-  cx=x-width/2;cy=Math.max(rad+dp(2),y+dp(Personal.prefs.getInt("camera_y",0)));radius=rad;statusBarBottom=status;
+  rad=Math.round(Math.max(dp(6),rad+dp(style.n("radius",0)))*style.scale(0)/100f);
+  int margin=rad+dp(style.n("stroke",26)/20f+1);
+  int px=Math.max(margin,Math.min(width-margin,x+dp(style.n("x",0))));
+  cy=Math.max(margin,y+dp(style.n("y",0)));radius=rad;statusBarBottom=status;
+  int hw=compactWidth()/2;
+  cx=Math.max(hw-width/2,Math.min(width/2-hw,px-width/2));
+  centre=hw+px-width/2-cx;
+  cardScale=Math.min(width/(float)DockArt.width(1),density*style.scale(1)/100f);
+  setOnLongClickListener(v->{if(!unread||!awake(c))return false;if(expand!=null)expand.cancel();compactNow();DockOverlay.inbox(c);return true;});
   params=new WindowManager.LayoutParams(compactWidth(),compactHeight(),
    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE|
@@ -262,7 +270,7 @@ final class CameraDrop extends View {
   params.gravity=Gravity.TOP|Gravity.CENTER_HORIZONTAL;params.x=cx;
   params.layoutInDisplayCutoutMode=Build.VERSION.SDK_INT>=30?3:1;
   if(Build.VERSION.SDK_INT>=30)params.setFitInsetsTypes(0);
-  params.setTitle("Nexora");
+  params.alpha=.79f;params.setTitle("Nexora");
  }
  void show(){
   wm.addView(this,params);attached=true;
@@ -270,7 +278,7 @@ final class CameraDrop extends View {
   move(0);
  }
  void remove(){
-  if(current==this)current=null;
+  if(current==this){current=null;DockOverlay.clearMode(3);}
   animate().cancel();
   ui.removeCallbacks(timeout);ui.removeCallbacks(collapse);ui.removeCallbacks(missingCheck);
   if(watchingFiles)try{getContext().getContentResolver().unregisterContentObserver(filesObserver);}catch(RuntimeException ignored){}
@@ -286,19 +294,19 @@ final class CameraDrop extends View {
   if(to<=targetFill)return;
   targetFill=to;
   if(progress!=null)progress.cancel();
-  progress=ValueAnimator.ofFloat(fill,to);progress.setDuration(160);
+  progress=ValueAnimator.ofFloat(fill,to);progress.setDuration(style.duration(160));
   progress.setInterpolator(new DecelerateInterpolator());
-  progress.addUpdateListener(a->{fill=(float)a.getAnimatedValue();invalidate();});progress.start();
+  progress.addUpdateListener(a->{fill=(float)a.getAnimatedValue();if(!done&&current==this&&DockOverlay.current!=null&&DockOverlay.current.mode==3)DockOverlay.transfer(getContext(),id,fill);invalidate();});progress.start();
  }
  private ValueAnimator glyph;
  private float reveal;
  private boolean failed;
  private void drawResult(boolean error,boolean card){
   failed=error;done=true;reveal=0;move(1);ui.removeCallbacks(timeout);
-  glyph=ValueAnimator.ofFloat(0,1);glyph.setDuration(500);glyph.setInterpolator(new LinearInterpolator());
+  glyph=ValueAnimator.ofFloat(0,1);glyph.setDuration(style.duration(500));glyph.setInterpolator(new LinearInterpolator());
   glyph.addUpdateListener(a->{reveal=(float)a.getAnimatedValue();invalidate();});glyph.start();
   if(!card){
-   animate().alpha(0f).setStartDelay(1250).setDuration(240).start();
+   animate().alpha(0f).setStartDelay(1250).setDuration(style.duration(240)).start();
    ui.postDelayed(timeout,1550);
   }
  }
@@ -327,12 +335,12 @@ final class CameraDrop extends View {
  }
  // The persistent unread island reserves a generous but small touch target.
  // The camera centre and ring radius remain unchanged by the target size.
- private int compactWidth(){return Math.max(dp(148),2*(radius+dp(42)));}
+ private int compactWidth(){return Math.max(dp(style.span()+32),Math.max(dp(132),2*(radius+dp(42))));}
  // Overlay windows cannot receive touches through the system status bar.
  // Keep a full 48dp invisible interactive row below it. Only unread
  // items use this touchable area; incoming transfers remain non-touchable.
  private int compactActionTop(){return Math.max(statusBarBottom,cy+radius+dp(4));}
- private int compactHeight(){return compactActionTop()+dp(48);}
+ private int compactHeight(){return compactActionTop()+dp("idle".equals(id)?16:48);}
  private static String validTransport(String v){return "wifi".equals(v)||"bluetooth".equals(v)?v:"";}
  private void drawTransport(Canvas c,float x,float y,float opacity){
   if(channel.isEmpty()||opacity<=0)return;
@@ -353,63 +361,47 @@ final class CameraDrop extends View {
   }
   p.setAlpha(255);p.setStyle(Paint.Style.FILL);c.restore();
  }
- private int mixColor(int a,int b,float t){
-  t=Math.max(0,Math.min(1,t));
-  return Color.argb(255,Math.round(Color.red(a)+(Color.red(b)-Color.red(a))*t),Math.round(Color.green(a)+(Color.green(b)-Color.green(a))*t),Math.round(Color.blue(a)+(Color.blue(b)-Color.blue(a))*t));
- }
  protected void onDraw(Canvas c){
-  float x=getWidth()/2f,r=radius;
-  p.setStyle(Paint.Style.STROKE);p.setStrokeCap(Paint.Cap.ROUND);p.setStrokeWidth(2.6f*density);
-  p.setColor((0x88000000|(palette.outline&0xffffff)));c.drawCircle(x,cy,r,p);
-  float tint=done?eased(reveal):0;
-  int light=mixColor(palette.accent,failed?palette.error:palette.success,tint);
-  int dark=mixColor(Palette.mix(palette.accent,palette.ink,.40),failed?palette.error:Palette.mix(palette.success,palette.surface,.15),tint);
-  p.setShader(new LinearGradient(x-r,cy-r,x+r,cy+r,light,dark,Shader.TileMode.CLAMP));
-  rect.set(x-r,cy-r,x+r,cy+r);c.drawArc(rect,-90,Math.max(4,360*fill),false,p);
-  p.setShader(null);
-  if(unread&&compact)return;
-  if(!done||unread)drawTransport(c,x-r-dp(13),cy,collapsing?expansion:1f);
-  if(done&&expansion<1&&!collapsing)mark(c,x,cy+r+dp(25),1-expansion);
+  if(style.shape()!=6){
+   c.save();c.scale(density,density);
+   art.ring(c,style,centre/density,cy/density,radius/density,fill,done?eased(reveal):0,failed);
+   c.restore();
+  }
+  if(compact)return;
+  if(style.on("transport",true)&&style.shape()<3&&(!done||unread))drawTransport(c,centre-radius-dp(13),cy,collapsing?expansion:1f);
+  if(done&&!unread&&expansion<1&&!collapsing)mark(c,centre,cy+radius+dp(25),1-expansion);
  }
- // Notification has its own fixed-size surface; it animates around its top
- // centre while the independent camera ring never changes window geometry.
  private final class Banner extends View {
-  private final Paint bp=new Paint(Paint.ANTI_ALIAS_FLAG);
-  Banner(Context c){super(c);}
+  final WindowManager.LayoutParams layout=new WindowManager.LayoutParams(
+   WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+   WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN|WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+   PixelFormat.TRANSLUCENT);
+  final int screenWidth=getResources().getDisplayMetrics().widthPixels;
+  final int width=Math.round(DockArt.width(1)*cardScale),height=Math.round(DockArt.height(1)*cardScale);
+  final int top=Math.max(statusBarBottom,cy+radius)+dp(style.n("offset",10));
+  final float cameraX=screenWidth/2f+cx+centre-params.width/2f;
+  boolean settled;
+  Banner(Context c){super(c);setLayerType(LAYER_TYPE_SOFTWARE,null);}
+  void position(boolean finalFrame){
+   settled=finalFrame;
+   layout.gravity=Gravity.TOP|Gravity.CENTER_HORIZONTAL;
+   layout.width=settled?width:screenWidth;
+   layout.height=settled?height:height+top;
+   layout.y=settled?top:0;
+   // The animation surface cannot intercept a touch outside the card.
+   if(settled)layout.flags&=~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+   else layout.flags|=WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+   if(isAttachedToWindow())try{wm.updateViewLayout(this,layout);invalidate();}catch(RuntimeException ex){removeBanner();}
+  }
   protected void onDraw(Canvas c){
    float t=Math.max(0,Math.min(1,expansion));
    if(t<=0)return;
-   float x=getWidth()/2f;
    c.save();
-   float half=x*(.16f+.84f*t),height=dp(62)*t;
-   RectF bounds=new RectF(x-half,0,x+half,height);
-   float round=Math.min(dp(22),height*.5f);
-   Path contour=new Path();contour.addRoundRect(bounds,round,round,Path.Direction.CW);
-   bp.setStyle(Paint.Style.FILL);bp.setShader(new LinearGradient(0,0,0,Math.max(1,height),palette.raised,palette.surface,Shader.TileMode.CLAMP));bp.setAlpha(255);
-   c.drawPath(contour,bp);bp.setShader(null);
-   bp.setColor(palette.outline);bp.setStyle(Paint.Style.STROKE);bp.setStrokeWidth(dp(1));c.drawPath(contour,bp);bp.setStyle(Paint.Style.FILL);
-   c.clipPath(contour);
-   float q=Math.max(0,Math.min(1,(t-.30f)/.70f));
-   int a=Math.round(255*q*q*(3-2*q));
-   bp.setColor(palette.success);bp.setAlpha(a);c.drawCircle(dp(30),dp(31),dp(16),bp);
-   bp.setColor(palette.light?0xffffffff:palette.surface);bp.setAlpha(a);
-   if(linkItem){
-    c.save();c.translate(dp(30),dp(31));c.rotate(-42);bp.setStyle(Paint.Style.STROKE);bp.setStrokeWidth(dp(2));
-    c.drawRoundRect(-dp(11),-dp(5),dp(1),dp(5),dp(5),dp(5),bp);
-    c.drawRoundRect(-dp(1),-dp(5),dp(11),dp(5),dp(5),dp(5),bp);
-    bp.setStyle(Paint.Style.FILL);c.restore();
-   }else{
-    c.drawRoundRect(dp(21),dp(26),dp(39),dp(38),dp(2),dp(2),bp);
-    c.drawRoundRect(dp(21),dp(24),dp(29),dp(30),dp(2),dp(2),bp);
-   }
-   bp.setColor(palette.ink);bp.setAlpha(a);bp.setTextSize(dp(14));bp.setFakeBoldText(true);
+   if(!settled)c.translate((screenWidth-width)/2f,top);
+   c.scale(cardScale,cardScale);
    String title=id.startsWith("preview-")?Lang.t("Предпросмотр"):linkItem?Lang.t("Ссылка получена"):Lang.t("Файл получен");
-   c.drawText(title,dp(55),dp(25),bp);bp.setFakeBoldText(false);
-   bp.setTextSize(dp(12));bp.setColor(palette.muted);bp.setAlpha(a);
    String line=id.startsWith("preview-")?Lang.t("Открыть папку PhoneBridge"):name;
-   int count=bp.breakText(line,true,Math.max(1,getWidth()-dp(95)),null);
-   c.drawText(count<line.length()?line.substring(0,count)+"…":line,dp(55),dp(44),bp);
-   bp.setTextSize(dp(22));c.drawText("›",getWidth()-dp(25),dp(38),bp);c.restore();
+   art.notice(c,style,title,style.on("private",false)?"Nexora":line,t,(cameraX-(screenWidth-width)/2f)/cardScale,(cy-top)/cardScale,radius/cardScale);c.restore();
   }
  }
  static void backgroundSettings(Activity a){

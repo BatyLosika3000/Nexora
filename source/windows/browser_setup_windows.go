@@ -88,21 +88,21 @@ func showBrowserSetup(owner *walk.MainWindow) {
 		}
 		cmd.Process.Release()
 	}
-	form := Dialog{AssignTo: &dlg, Title: localText("Расширение браузера"), FixedSize: true, Background: SolidColorBrush{Color: mdColor(mdSurface)}, Layout: VBox{}, MinSize: Size{Width: 490}, Children: []Widget{
-		TextLabel{Text: localText("Расширение подготовлено. Связь с Nexora зарегистрирована."), TextColor: mdColor(mdText)},
-		TextLabel{Text: localText("Открой свой браузер. Включи режим разработчика, нажми «Загрузить распакованное расширение» и вставь скопированный путь (Ctrl+V)."), MaxSize: Size{Width: 460}, TextColor: mdColor(mdText)},
-		Composite{Layout: HBox{}, Children: []Widget{
-			PushButton{Text: localText("Chrome · открыть и скопировать путь"), OnClicked: func() { openBrowser(supportedBrowsers[0]) }},
-			PushButton{Text: localText("Edge · открыть и скопировать путь"), OnClicked: func() { openBrowser(supportedBrowsers[1]) }},
+	form := Dialog{AssignTo: &dlg, Title: localText("Расширение браузера"), FixedSize: true, Background: SolidColorBrush{Color: mdColor(mdBase)}, Layout: VBox{Margins: Margins{Left: 20, Right: 20, Top: 18, Bottom: 18}, Spacing: 12}, MinSize: Size{Width: 520}, Children: []Widget{
+		Label{Font: Font{Family: "Segoe UI Semibold", PointSize: 13}, Text: localText("Подключить браузер"), TextColor: mdColor(mdText)},
+		TextLabel{Text: localText("Выбери браузер, чтобы открыть расширения и скопировать путь. Включи режим разработчика, нажми «Загрузить распакованное расширение» и вставь путь (Ctrl+V)."), MinSize: Size{Width: 450}, MaxSize: Size{Width: 480}, TextColor: mdColor(mdText)},
+		Composite{Layout: HBox{MarginsZero: true, Spacing: 10}, Children: []Widget{
+			PushButton{Name: "primary", MinSize: Size{Width: 175, Height: 36}, ToolTipText: localText("Chrome · открыть и скопировать путь"), Text: "Chrome", OnClicked: func() { openBrowser(supportedBrowsers[0]) }},
+			PushButton{Name: "primary", MinSize: Size{Width: 175, Height: 36}, ToolTipText: localText("Edge · открыть и скопировать путь"), Text: "Edge", OnClicked: func() { openBrowser(supportedBrowsers[1]) }},
 		}},
-		LineEdit{Text: dir, ReadOnly: true},
-		Composite{Layout: HBox{}, Children: []Widget{
-			PushButton{Text: localText("Копировать путь"), OnClicked: func() { copyPath() }},
-			PushButton{Text: localText("Открыть папку"), OnClicked: func() { launch(dir) }},
+		desktopEdit(LineEdit{Text: dir, ReadOnly: true, ToolTipText: dir}, 0),
+		Composite{Layout: HBox{MarginsZero: true, Spacing: 10}, Children: []Widget{
+			PushButton{MinSize: Size{Width: 138, Height: 34}, Text: localText("Копировать путь"), OnClicked: func() { copyPath() }},
+			PushButton{MinSize: Size{Width: 138, Height: 34}, Text: localText("Открыть папку"), OnClicked: func() { launch(dir) }},
 		}},
-		TextLabel{Text: localText("Если расширение уже загружено из этой папки, достаточно нажать «Обновить» (Reload). При старом пути удали старую копию и загрузи эту папку один раз."), MaxSize: Size{Width: 460}, TextColor: mdColor(mdMuted)},
+		TextLabel{Text: localText("Если расширение уже загружено из этой папки, достаточно нажать «Обновить» (Reload). При старом пути удали старую копию и загрузи эту папку один раз."), MinSize: Size{Width: 450}, MaxSize: Size{Width: 480}, TextColor: mdColor(mdMuted)},
 		Label{AssignTo: &state, Text: localText("Путь не зависит от версии Nexora."), TextColor: mdColor(mdPrimary)},
-		PushButton{Text: localText("Готово"), OnClicked: func() { dlg.Accept() }},
+		PushButton{MinSize: Size{Width: 138, Height: 34}, Text: localText("Готово"), OnClicked: func() { dlg.Accept() }},
 	}}
 	if err := form.Create(owner); err != nil {
 		walk.MsgBox(owner, localText("Расширение браузера"), err.Error(), walk.MsgBoxIconError)

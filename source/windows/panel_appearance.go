@@ -13,7 +13,10 @@ import (
 
 // This configuration contains appearance only, never pairing information.
 type panelAppearance struct {
+	dockStyle
+	Floating   bool   `json:"floating,omitempty"`
 	Theme      string `json:"theme,omitempty"`
+	ModeScale  [6]int `json:"modeScale"`
 	Scale      int    `json:"scale"`
 	Opacity    int    `json:"opacity"`
 	Position   int    `json:"position"`
@@ -31,7 +34,13 @@ func defaultPanelAppearance() panelAppearance {
 	return panelAppearance{Theme: "MD3", Scale: 100, Opacity: 100, Position: 50, Corners: 100, Speed: 100, Background: islandBackground, Accent: islandAccent, Text: islandInk}
 }
 func (a panelAppearance) normalized() panelAppearance {
-	a.Scale = max(80, min(140, a.Scale))
+	a.dockStyle = a.dockStyle.bounded()
+	a.Scale = max(50, min(140, a.Scale))
+	for i, x := range a.ModeScale {
+		if x != 0 {
+			a.ModeScale[i] = max(50, min(140, x))
+		}
+	}
 	a.Opacity = max(45, min(100, a.Opacity))
 	a.Position = max(0, min(100, a.Position))
 	a.Offset = max(0, min(32, a.Offset))
@@ -106,6 +115,11 @@ func (a panelAppearance) contour(w, h float64) noticeContour {
 	q := float64(a.Corners) / 100
 	c.r *= q
 	c.flare *= q
+	if a.Floating {
+		c.flare = 0
+		c.r = min(w/2, h/2, 36.) * q
+		c.top = c.r
+	}
 	return c
 }
 func (a panelAppearance) duration(d time.Duration) time.Duration {
@@ -128,6 +142,14 @@ func panelHit(px, py, x, y, w, h, dpi int) bool {
 	l, t, w, h := panelPixelBounds(x, y, w, h, dpi)
 	return px >= l && px < l+w && py >= t && py < t+h
 }
+
+// Zero means the saved global size, including for settings from Alpha 9.
+func (a panelAppearance) forMode(mode int) panelAppearance {
+	if mode >= 0 && mode < len(a.ModeScale) && a.ModeScale[mode] != 0 {
+		a.Scale = a.ModeScale[mode]
+	}
+	return a
+}
 func (a panelAppearance) scaledDPI(dpi, width int) int {
 	// Keep the entire layered surface inside a narrow monitor.
 	scale := (max(1, dpi)*a.Scale + 50) / 100
@@ -143,4 +165,14 @@ func (a panelAppearance) flowContour(w, h, card float64) noticeContour {
 	// Limit the inward bend so the shoulders stay wider than the body.
 	c.neck = min(.20, .58*c.flare/max(1., w/2-12)) * math.Sin(math.Pi*q) * smoothStep(h/28) * float64(a.Corners) / 100
 	return c
+}
+
+func orbitDefault() panelAppearance {
+	a := applyPreset(defaultPanelAppearance(), "Orbit")
+	a.Floating = true
+	a.Offset = 8
+	a.Speed = 150
+	a.dockStyle = dockStyle{Glass: 64, Shine: 48, Rim: 38, Tint: 42, Light: 27, Shadow: 45, Softness: 18, Lift: 6, Glow: 12, GlowColor: 0x75d5ff}
+	a.Opacity = 94
+	return a
 }

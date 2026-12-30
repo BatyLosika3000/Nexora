@@ -13,6 +13,10 @@ final class Lang {
  }
  static final HashMap<String,String> EN=new HashMap<>();
  static {
+  EN.put("Подпись в буфер ПК","Copy caption to PC");
+  EN.put("Подпись больше 4096 байт или содержит недопустимые символы. Отправятся только файлы.","Caption exceeds 4096 bytes or contains invalid characters. Only files will be sent.");
+  EN.put("Скопировать на ПК?","Copy to PC?");
+  EN.put("Повторное подключение по Wi-Fi","Reconnecting over Wi-Fi");
   EN.put("IP телефона: ","Phone IP: ");
   EN.put("На связи · локальная сеть","Connected · local network");
   EN.put("Nexora · локальная сеть","Nexora · local network");

@@ -14,28 +14,47 @@ public final class Hotspot extends Service {
  final Direct direct=new Direct(this);
  final Proximity proximity=new Proximity(this);
  final String session=UUID.randomUUID().toString();
- final ScheduledExecutorService worker=Executors.newSingleThreadScheduledExecutor();
+ final ScheduledExecutorService worker=Link.scheduler();
  final java.util.concurrent.atomic.AtomicBoolean immediate=new java.util.concurrent.atomic.AtomicBoolean();
  final Handler main=new Handler(Looper.getMainLooper());
  volatile String pair;
  volatile boolean live;
  boolean linkWakeRegistered;
  android.net.ConnectivityManager.NetworkCallback wlanChanges;
+ final Runnable refreshNetwork=()->{
+  if(!live)return;
+  LanLink.networkChanged();
+  wifiUntil=0;localAt=0;
+  signal(true);
+ };
+ void wlanChanged(){
+  // Android typically delivers availability and address changes together.
+  main.removeCallbacks(refreshNetwork);main.postDelayed(refreshNetwork,180);
+ }
+ volatile long wifiUntil;
+ String wifiIPs="";boolean wifiKnown;
+ void wifiAddresses(JSONObject target)throws Exception{
+  long now=SystemClock.elapsedRealtime();
+  if(now>=wifiUntil){
+   wifiUntil=now+(transfer||preparing?2000:5000);
+   WifiPresence.write(this,target);
+   wifiIPs=target.optString("WiFiIPv4");wifiKnown=target.optBoolean("WiFiIPv4Known");
+  }else target.put("WiFiIPv4",wifiIPs).put("WiFiIPv4Known",wifiKnown);
+ }
  void watchWlan(){
   try{
    android.net.ConnectivityManager cm=getSystemService(android.net.ConnectivityManager.class);
    wlanChanges=new android.net.ConnectivityManager.NetworkCallback(){
-    public void onAvailable(android.net.Network n){signal();}
-    public void onLost(android.net.Network n){signal();}
-    public void onLinkPropertiesChanged(android.net.Network n,android.net.LinkProperties lp){signal();}
+    public void onAvailable(android.net.Network n){wlanChanged();}
+    public void onLost(android.net.Network n){wlanChanged();}
+    public void onLinkPropertiesChanged(android.net.Network n,android.net.LinkProperties lp){wlanChanged();}
    };
    cm.registerNetworkCallback(new android.net.NetworkRequest.Builder()
      .addTransportType(android.net.NetworkCapabilities.TRANSPORT_WIFI)
-     .addCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
      .addCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_VPN).build(),wlanChanges);
   }catch(RuntimeException ignored){wlanChanges=null;}
  }
- void unwatchWlan(){if(wlanChanges!=null)try{getSystemService(android.net.ConnectivityManager.class).unregisterNetworkCallback(wlanChanges);}catch(RuntimeException ignored){}wlanChanges=null;}
+ void unwatchWlan(){main.removeCallbacks(refreshNetwork);if(wlanChanges!=null)try{getSystemService(android.net.ConnectivityManager.class).unregisterNetworkCallback(wlanChanges);}catch(RuntimeException ignored){}wlanChanges=null;}
 
  final BroadcastReceiver linkWakeReceiver=new BroadcastReceiver(){
   @Override public void onReceive(Context c,Intent i){
@@ -139,14 +158,15 @@ public final class Hotspot extends Service {
  }
  long recentUntil,nextAttempt;
  int failures;
- boolean preparing,transfer,bleReady,eventRadio;
+ boolean preparing,transfer,bleReady,eventRadio,lanEvents;
  void cycle(){
   if(!live)return;
   long now=SystemClock.elapsedRealtime();
   if(now>=nextAttempt)ping();
   now=SystemClock.elapsedRealtime();
-  int ms=RadioTiming.delay(getSystemService(PowerManager.class).isInteractive(),!Relay.actions.isEmpty(),preparing,transfer,now<recentUntil,bleReady&&proximity.wake.linked(),eventRadio);
-  if(PairStore.lan())ms=preparing?250:transfer?900:1500;
+  boolean interactive=getSystemService(PowerManager.class).isInteractive();
+  int ms=RadioTiming.delay(interactive,!Relay.actions.isEmpty(),preparing,transfer,now<recentUntil,bleReady&&proximity.wake.linked(),eventRadio);
+  if(PairStore.lan())ms=RadioTiming.lanDelay(interactive,preparing,transfer,now<recentUntil,lanEvents&&LanLink.eventsReady());
   if(live)try{timer=worker.schedule(this::cycle,nextAttempt>now?nextAttempt-now:ms,TimeUnit.MILLISECONDS);}
   catch(RejectedExecutionException ignored){}
  }
@@ -155,29 +175,34 @@ public final class Hotspot extends Service {
    if(!live)return;
    if(pair.isEmpty()||!pair.equals(PairStore.get())){stopSelf();return;}
    JSONObject b=new JSONObject().put("Session",session).put("EventRadio",true).put("PersistentRadio",true);
-   WifiPresence.write(this,b);
+   wifiAddresses(b);
+   if(PairStore.lan())LanLink.advertise(b);
    localAddresses(b);
    if(!PairStore.lan()){direct.beacon(b);proximity.beacon(b);}
    DropInbox.beacon(b);
    Upload.beacon(b);
    b.put("ClipboardVersion",1).put("UploadVersion",1);
-   JSONObject r=Link.exchange(pair.split("[|]"),new JSONObject().put("Radio",b).put("Media",MediaBridge.snapshot(this)).toString().getBytes("UTF-8"));
+   JSONObject packet=new JSONObject().put("Radio",b).put("Media",MediaBridge.heartbeat(this));
+   DismissSync.Batch batch=DismissSync.attach(pair,packet);
+   JSONObject r=Link.exchange(pair.split("[|]"),packet);
    if(r==null||!"radio".equals(r.optString("ID")))throw new java.io.IOException("radio");
+   DismissSync.ack(batch,r);
    bleReady="1".equals(r.optString("WakeReady"));
    eventRadio=bleReady&&proximity.wake.linked()&&"1".equals(r.optString("EventRadio"));
    preparing="1".equals(r.optString("Preparing"));
    transfer=r.has("Drop");
    if(transfer||r.has("DirectHold"))recentUntil=SystemClock.elapsedRealtime()+10000;
-   Relay.radioHint(getApplicationContext(),r.optString("ReplyPending",""),eventRadio);
+   lanEvents=PairStore.lan()&&"1".equals(r.optString("LanEvents"))&&LanLink.eventsReady();
+   Relay.radioHint(getApplicationContext(),r.optString("ReplyPending",""),eventRadio||lanEvents);
    if(!PairStore.lan())proximity.update(r.optString("ProximityTag",""),"1".equals(r.optString("ProximityLowPower")),eventRadio);
    MediaBridge.receive(this,r);
    Upload.update(r);
    if(!PairStore.lan())direct.update(r);
    DropInbox.receive(this,pair,r,session);
    failures=0;nextAttempt=0;
-  }catch(Exception ignored){bleReady=false;eventRadio=false;Relay.radioHint(getApplicationContext(),"",false);nextAttempt=SystemClock.elapsedRealtime()+RadioTiming.backoff(failures++);}
+  }catch(Exception ignored){bleReady=false;eventRadio=false;lanEvents=false;Relay.radioHint(getApplicationContext(),"",false);nextAttempt=SystemClock.elapsedRealtime()+RadioTiming.backoff(failures++);}
  }
- long localAt;String localIPs="";boolean localKnown;
+ volatile long localAt;String localIPs="";boolean localKnown;
  void localAddresses(JSONObject b)throws Exception{
   long now=SystemClock.elapsedRealtime();
   if(localAt==0||now-localAt>=(transfer||preparing?2000:5000)){
@@ -194,5 +219,5 @@ public final class Hotspot extends Service {
   }
   b.put("LocalIPv4Known",localKnown).put("LocalIPv4",localIPs);
  }
- public void onDestroy(){live=false;LanLink.end();unwatchWlan();if(btWakeRegistered){unregisterReceiver(btWakeReceiver);btWakeRegistered=false;}Upload.cancel();ClipboardBridge.clear();if(linkWakeRegistered){unregisterReceiver(linkWakeReceiver);linkWakeRegistered=false;}CameraDrop.stop();proximity.close();direct.close();instance=null;main.removeCallbacks(timeout);worker.shutdownNow();releaseEventWake();super.onDestroy();}
+ public void onDestroy(){live=false;LanLink.end();unwatchWlan();if(btWakeRegistered){unregisterReceiver(btWakeReceiver);btWakeRegistered=false;}Upload.cancel();ClipboardBridge.clear();if(linkWakeRegistered){unregisterReceiver(linkWakeReceiver);linkWakeRegistered=false;}CameraDrop.stop();DockOverlay.close();proximity.close();direct.close();instance=null;main.removeCallbacks(timeout);worker.shutdownNow();releaseEventWake();super.onDestroy();}
 }

@@ -163,12 +163,12 @@ func readDrop(data *desktopCOM) dropPayload {
 			if size < 2 || size > 65536 || size%2 != 0 {
 				return dropPayload{kind: kind, err: localText("Текст слишком большой или повреждён")}
 			}
-			ptr, _, _ := dropKernel.NewProc("GlobalLock").Call(med.Handle)
-			if ptr == 0 {
+			ptr := win.GlobalLock(win.HGLOBAL(med.Handle))
+			if ptr == nil {
 				return dropPayload{kind: kind, err: localText("Не удалось прочитать текст")}
 			}
-			defer dropKernel.NewProc("GlobalUnlock").Call(med.Handle)
-			return decodeDropText(unsafe.Slice((*uint16)(unsafe.Pointer(ptr)), int(size/2)), kind)
+			defer win.GlobalUnlock(win.HGLOBAL(med.Handle))
+			return decodeDropText(unsafe.Slice((*uint16)(ptr), int(size/2)), kind)
 		}()
 		// A file or link with a declared format must not be reinterpreted
 		// as an arbitrary clipboard item when its data is invalid.
@@ -215,7 +215,7 @@ func dropCommit(t *dropTarget, data *desktopCOM, keys, point uintptr, effect *ui
 		z.flightEnter = zoneEase(z.flight.Sub(z.started).Seconds() / .25)
 		z.flightLink = p.kind == dropLink
 		z.flightX = int32(uint32(point))
-		z.animating.Store(true)
+		z.requestFrame()
 	}
 	if p.kind == dropText {
 		z.submitText(p.text)
@@ -228,6 +228,12 @@ func dropCommit(t *dropTarget, data *desktopCOM, keys, point uintptr, effect *ui
 var dropVtable = [7]uintptr{syscall.NewCallback(dropQuery), syscall.NewCallback(dropAdd), syscall.NewCallback(dropRelease), syscall.NewCallback(dropEnter), syscall.NewCallback(dropOver), syscall.NewCallback(dropLeave), syscall.NewCallback(dropCommit)}
 
 type dropZone struct {
+	shadow                  shadowWindow
+	cancelHover, cancelDown noticeHover
+	drawSource, drawReturn  func(*edgeLayer, float64, islandFrame, float64)
+	blend                   zoneBlend
+	transferCard            edgeEvent
+
 	gesture                                                        tabGesture
 	tabX                                                           int32
 	tabDrag                                                        bool
@@ -264,7 +270,7 @@ type dropZone struct {
 	owner                                                          *walk.MainWindow
 	target                                                         *dropTarget
 	handles                                                        []win.HWND
-	stop                                                           chan struct{}
+	stop, wake                                                     chan struct{}
 	submit                                                         func([]string)
 	submitText                                                     func(string)
 	enabled, busy, hover, visible, down, moved                     bool
@@ -274,7 +280,7 @@ type dropZone struct {
 }
 
 func newDropZone(owner *walk.MainWindow, submit func([]string), submitText func(string)) (*dropZone, error) {
-	z := &dropZone{owner: owner, submit: submit, submitText: submitText, enabled: true, stop: make(chan struct{})}
+	z := &dropZone{owner: owner, submit: submit, submitText: submitText, enabled: true, stop: make(chan struct{}), wake: make(chan struct{}, 1)}
 
 	var motion int32 = 1
 	dropUser.NewProc("SystemParametersInfoW").Call(0x1042, 0, uintptr(unsafe.Pointer(&motion)), 0)
@@ -292,7 +298,7 @@ func newDropZone(owner *walk.MainWindow, submit func([]string), submitText func(
 			z.cancelPressed = true
 			z.cancelAt = time.Now()
 			z.dirty = true
-			z.animating.Store(true)
+			z.requestFrame()
 		}
 	})
 	z.surface.MouseUp().Attach(func(x, y int, b walk.MouseButton) {
@@ -301,7 +307,7 @@ func newDropZone(owner *walk.MainWindow, submit func([]string), submitText func(
 			z.cancelPending = z.busy && z.hit(x, y)
 			z.cancelAt = time.Now()
 			z.dirty = true
-			z.animating.Store(true)
+			z.requestFrame()
 		}
 	})
 
@@ -335,48 +341,80 @@ func newDropZone(owner *walk.MainWindow, submit func([]string), submitText func(
 		return nil, fmt.Errorf("%s", localText("Не удалось зарегистрировать Drop Zone"))
 	}
 	z.win.Closing().Attach(func(prevent *bool, reason walk.CloseReason) { *prevent = true; z.hide() })
-	go func() {
-		tick := time.NewTimer(45 * time.Millisecond)
-		defer tick.Stop()
-		for {
-			select {
-			case <-z.stop:
-				return
-			case <-tick.C:
-				if z.queued.CompareAndSwap(false, true) {
-					owner.Synchronize(func() {
-						z.queued.Store(false)
-						select {
-						case <-z.stop:
-							return
-						default:
-							z.tick()
-						}
-					})
-				}
-				delay := 50 * time.Millisecond
-				if z.noticePlaying.Load() {
-					delay = 32 * time.Millisecond
-				}
-				if z.noticeWatch.Load() {
-					delay = 16 * time.Millisecond
-				}
-				if key, _, _ := edgeMouseState.Call(1); key&0x8000 != 0 {
-					delay = 12 * time.Millisecond
-				}
-				if z.animating.Load() || z.noticeAnimating.Load() {
-					before := time.Now()
-					hr, _, _ := edgeFlush.Call()
-					delay = 0
-					if int32(hr) < 0 || time.Since(before) < 2*time.Millisecond {
-						delay = 12 * time.Millisecond
+	go z.frameLoop(owner)
+	return z, nil
+}
+func (z *dropZone) wakeLoop() {
+	select {
+	case z.wake <- struct{}{}:
+	default:
+	}
+}
+func (z *dropZone) requestFrame() {
+	if !z.animating.Swap(true) {
+		z.wakeLoop()
+	}
+}
+func (z *dropZone) requestNotice() {
+	if !z.noticeAnimating.Swap(true) {
+		z.wakeLoop()
+	}
+}
+func (z *dropZone) frameLoop(owner *walk.MainWindow) {
+	tick := time.NewTimer(45 * time.Millisecond)
+	defer tick.Stop()
+	var last time.Time
+	held := false
+	for {
+		requested := false
+		select {
+		case <-z.stop:
+			return
+		case <-z.wake:
+			requested = true
+		case <-tick.C:
+		}
+		key, _, _ := edgeMouseState.Call(1)
+		down := key&0x8000 != 0
+		moving := z.animating.Load() || z.noticeAnimating.Load()
+		watching := z.noticeWatch.Load() || z.noticePlaying.Load()
+		// Only the inexpensive key check runs while the dock is at rest.
+		// Always deliver both edges of a drag and wake on a native pointer event.
+		if requested || moving || watching || down || held || time.Since(last) >= 230*time.Millisecond {
+			if z.queued.CompareAndSwap(false, true) {
+				held = down
+				last = time.Now()
+				owner.Synchronize(func() {
+					z.queued.Store(false)
+					select {
+					case <-z.stop:
+						return
+					default:
+						z.tick()
 					}
-				}
-				tick.Reset(delay)
+				})
 			}
 		}
-	}()
-	return z, nil
+		delay := 60 * time.Millisecond
+		if watching {
+			delay = 40 * time.Millisecond
+		}
+		if z.noticePlaying.Load() {
+			delay = 32 * time.Millisecond
+		}
+		if down {
+			delay = 12 * time.Millisecond
+		}
+		if moving {
+			before := time.Now()
+			hr, _, _ := edgeFlush.Call()
+			delay = 0
+			if int32(hr) < 0 || time.Since(before) < 2*time.Millisecond {
+				delay = 12 * time.Millisecond
+			}
+		}
+		tick.Reset(delay)
+	}
 }
 func (z *dropZone) stopTimer() {
 	select {
@@ -387,6 +425,7 @@ func (z *dropZone) stopTimer() {
 }
 func (z *dropZone) close() {
 	z.stopTimer()
+	z.shadow.close()
 	z.layer.free()
 	z.painter.mask.free()
 	z.painter.textMask.free()
@@ -478,6 +517,7 @@ func (z *dropZone) complete(msg string, failed, cancelled bool) {
 		z.until = z.resultAt.Add(2400 * time.Millisecond)
 	}
 	z.animating.Store(!z.reduce)
+	z.wakeLoop()
 	z.dirty = true
 }
 func (z *dropZone) report(msg string) {
@@ -521,6 +561,8 @@ func (z *dropZone) show() {
 		win.GetCursorPos(&p)
 		z.work = panelWork(p)
 		z.motion.seed(islandFrame{})
+		z.blend = zoneBlend{}
+		z.drawSource = nil
 		if z.noticeSeed != nil {
 			if f, ok := z.noticeSeed(z.work); ok {
 				z.motion.seed(f)
@@ -533,11 +575,13 @@ func (z *dropZone) show() {
 		z.width = 0
 	}
 	z.animating.Store(!z.reduce)
+	z.wakeLoop()
 	z.dirty = true
 	z.frame(now)
 }
 func (z *dropZone) hide() {
-	win.ShowWindow(z.win.Handle(), win.SW_HIDE)
+	z.drawSource = nil
+	z.transferCard = edgeEvent{}
 	z.visible = false
 	z.flight = time.Time{}
 	z.hover = false
@@ -547,6 +591,8 @@ func (z *dropZone) hide() {
 	if z.noticeReturn != nil {
 		z.noticeReturn(z.work)
 	}
+	z.shadow.hide()
+	win.ShowWindow(z.win.Handle(), win.SW_HIDE)
 }
 func (z *dropZone) frame(now time.Time) {
 	age := now.Sub(z.started).Seconds()
@@ -566,12 +612,12 @@ func (z *dropZone) frame(now time.Time) {
 		dur = panelDuration(islandExpand)
 	}
 	if z.busy {
-		targetFrame = islandFrame{W: 420, H: 86, Card: 1}
+		targetFrame = transferFrame()
 		dur = panelDuration(islandOpen)
 	}
 	if !z.resultAt.IsZero() {
 		if now.Before(z.resultAt) {
-			targetFrame = islandFrame{W: 420, H: 86, Card: 1}
+			targetFrame = transferFrame()
 		} else {
 			targetFrame = islandFrame{W: 114, H: 42, Card: 1}
 			dur = panelDuration(islandResult)
@@ -584,9 +630,27 @@ func (z *dropZone) frame(now time.Time) {
 		}
 		dur = panelDuration(islandClose)
 	}
+	stage := zoneReady
+	switch {
+	case !z.ending.IsZero():
+		stage = zoneReturn
+	case !z.resultAt.IsZero() && !now.Before(z.resultAt):
+		stage = zoneOutcome
+	case z.busy || !z.resultAt.IsZero():
+		stage = zoneProgressCard
+	}
+	if z.busy {
+		body := ""
+		if z.percent >= 0 {
+			body = fmt.Sprintf("%d%%", z.percent)
+		}
+		z.transferCard = edgeEvent{Note: Note{App: "Nexora", Title: z.caption, Body: body}, status: true, progress: true}
+	}
+	z.blend.set(now, stage, dur, z.reduce)
+	_, fading := z.blend.sample(now)
 	z.motion.retarget(now, targetFrame, dur, z.reduce)
 	_, shapeMoving := z.motion.sample(now)
-	if !z.ending.IsZero() && !shapeMoving {
+	if !z.ending.IsZero() && !shapeMoving && !fading {
 		z.hide()
 		return
 	}
@@ -618,7 +682,12 @@ func (z *dropZone) frame(now time.Time) {
 		z.started = now
 		age = 0
 	}
-	animated := !z.reduce && (panelConnection.moving(now, z.reduce) || shapeMoving || z.cancelPending || z.cancelPressed && now.Sub(z.cancelAt) < 90*time.Millisecond || flying || (!z.resultAt.IsZero() && now.Sub(z.resultAt) < panelDuration(islandResult)) || age < .30 || !z.ending.IsZero() || z.highlight != target || z.busy && z.percent < 0 || z.percent >= 0 && z.fill != float64(z.percent)/100)
+	z.cancelHover.set(now, z.hot && z.busy, z.reduce)
+	z.cancelDown.set(now, z.cancelPressed || z.cancelPending, z.reduce)
+	hover, hoverMoving := z.cancelHover.amount(now, z.reduce)
+	down, downMoving := z.cancelDown.amount(now, z.reduce)
+	z.painter.controlHover, z.painter.controlPress = hover, down
+	animated := !z.reduce && (hoverMoving || downMoving || panelConnection.moving(now, z.reduce) || shapeMoving || fading || z.cancelPending || z.cancelPressed && now.Sub(z.cancelAt) < 90*time.Millisecond || flying || (!z.resultAt.IsZero() && now.Sub(z.resultAt) < panelDuration(islandResult)) || age < .30 || !z.ending.IsZero() || z.highlight != target || z.busy && z.percent < 0 || z.percent >= 0 && z.fill != float64(z.percent)/100)
 	changed := z.animating.Swap(animated)
 	if animated || changed || z.dirty || z.width == 0 || z.paintDPI != int(scale*96) {
 		z.dirty = false

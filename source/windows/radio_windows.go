@@ -31,6 +31,7 @@ type radioAPI struct {
 
 var radioOnce sync.Once
 var radioNative radioAPI
+var nativeModule windows.Handle
 var radioLoadErr error
 
 func loadRadio() (radioAPI, error) {
@@ -88,6 +89,7 @@ func loadRadio() (radioAPI, error) {
 			radioLoadErr = fmt.Errorf(localText("несовместимая версия Nexora.Radio.dll: %d"), uint32(version))
 			return
 		}
+		nativeModule = module
 		radioNative = radioAPI{addrs[1], addrs[2], addrs[3], addrs[4], addrs[5]}
 		success = true // keep module loaded for all active native handles
 	})

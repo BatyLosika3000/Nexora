@@ -12,7 +12,7 @@ import (
 func appDir() string        { return filepath.Join(os.Getenv("LOCALAPPDATA"), "Programs", "PhoneBridge") }
 func installedPath() string { return filepath.Join(appDir(), appBinary) }
 func dialog(text string, kind uint32) int32 {
-	title, _ := windows.UTF16PtrFromString("Nexora 1.1.24")
+	title, _ := windows.UTF16PtrFromString("Nexora 1.2.1")
 	msg, _ := windows.UTF16PtrFromString(text)
 	r, _ := windows.MessageBox(0, msg, title, kind)
 	return r

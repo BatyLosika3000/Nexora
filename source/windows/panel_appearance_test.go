@@ -82,7 +82,7 @@ func TestPanelAppearanceGeometry(t *testing.T) {
 		t.Fatal("fast")
 	}
 	a.Speed = 50
-	if a.duration(islandClose) != 960*time.Millisecond {
+	if a.duration(islandClose) != 1260*time.Millisecond {
 		t.Fatal("slow")
 	}
 	for _, v := range []string{"#aabbcc", "AABBCC"} {

@@ -6,18 +6,18 @@
 <p align="center">Free and open source · Local connection · No subscriptions</p>
 
 <p align="center">
-  <a href="https://github.com/BatyLosika3000/Nexora/releases/download/v1.2.0-alpha11/Nexora-1.2.0-alpha11-Windows.zip"><strong>↓ Download Windows</strong></a>
+  <a href="https://github.com/BatyLosika3000/Nexora/releases/download/v1.2.1/Nexora-1.2.1-Windows.zip"><strong>↓ Download Windows</strong></a>
   &nbsp;·&nbsp;
-  <a href="https://github.com/BatyLosika3000/Nexora/releases/download/v1.2.0-alpha11/Nexora-1.2.0-alpha11.apk"><strong>↓ Download Android</strong></a>
+  <a href="https://github.com/BatyLosika3000/Nexora/releases/download/v1.2.1/Nexora-1.2.1.apk"><strong>↓ Download Android</strong></a>
   &nbsp;·&nbsp;
-  <a href="https://github.com/BatyLosika3000/Nexora/releases/tag/v1.2.0-alpha11">Release notes</a>
+  <a href="https://github.com/BatyLosika3000/Nexora/releases/tag/v1.2.1">Release notes</a>
   &nbsp;·&nbsp;
   <a href="README.ru.md">Русский</a>
 </p>
 
-<p align="center"><strong>v1.2.0-alpha11</strong> · Public preview · Windows 11 x64 · Android 10+</p>
+<p align="center"><strong>v1.2.1</strong> · Stable release · Windows 11 x64 · Android 10+</p>
 
-> **Public preview:** This is an experimental release. In-app updates are still being tested. The Windows ZIP includes the matching source and build instructions; the main branch contains the earlier preview source.
+> **Upgrade to 1.2.1** from Windows 1.2.0-alpha9 or Android 1.2.0-alpha10 and later through Settings → Updates on each device.
 
 ## See Nexora in action
 

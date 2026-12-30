@@ -10,6 +10,12 @@ final class RadioTiming {
   if(reply)return 1200;
   return interactive?1500:3000;
  }
+ static int lanDelay(boolean interactive,boolean preparing,boolean transfer,boolean recent,boolean events){
+  if(preparing)return 250;
+  if(transfer)return 900;
+  if(!events||recent)return 1500;
+  return interactive?4000:EVENT_IDLE_MS;
+ }
  static int backoff(int failures){
   return Math.min(12000,1000<<Math.min(4,Math.max(0,failures)));
  }

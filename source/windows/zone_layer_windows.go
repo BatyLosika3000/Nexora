@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"github.com/lxn/win"
 	"golang.org/x/sys/windows"
 	"math"
@@ -77,50 +76,33 @@ func (z *dropZone) render(now time.Time, scale, a float64) {
 	f, moving := z.motion.sample(now)
 	_ = moving
 	c := appearance.flowContour(f.W, f.H, f.Card)
-	appearance.paintSurface(l.edgeBuffer, mid, c, appearance.Background, 1-f.Badge, true)
+	appearance.paintSurface(l.edgeBuffer, mid, c, appearance.Background, surfaceOpacity(c.h), true)
 	flying := !z.flight.IsZero()
-	inResult := !z.resultAt.IsZero() && !now.Before(z.resultAt)
-	if !z.ending.IsZero() {
-		q := 1.0
-		if !z.reduce {
-			q = islandEase(float64(now.Sub(z.ending)) / float64(panelDuration(islandClose)))
-		}
-		// The connection mark is the only idle content.
-		if inResult && c.h > 12 {
-			tint := uint32(islandGreen)
-			if z.state == "error" {
-				tint = islandRed
-			} else if z.state == "cancel" {
-				tint = appearance.muted()
-			}
-			outcomeGlyph(l.edgeBuffer, mid, c.h/2, 1, tint, 1-q, z.state == "error", z.state == "cancel")
-		} else if z.state == "ready" {
-			drawTransferArrows(l.edgeBuffer, mid, 1-q)
-		}
-	} else if inResult {
-		q := 1.
-		if !z.reduce {
-			q = islandEase(float64(now.Sub(z.resultAt)) / float64(panelDuration(islandResult)))
-		}
+	mix, _ := z.blend.sample(now)
+	if z.drawSource != nil {
+		z.drawSource(l, mid, f, mix[zoneSource])
+	}
+	if mix[zoneReady] > 0 {
+		drawTransferArrows(l.edgeBuffer, mid, mix[zoneReady]*smoothStep(f.H/38))
+	}
+	if mix[zoneProgressCard] > 0 && z.transferCard.progress {
+		p.paintCard(&z.transferCard, mid, f.W, f.H, mix[zoneProgressCard]*smoothStep(f.H/66), now)
+	}
+	if mix[zoneOutcome] > 0 && c.h > 12 {
 		tint := uint32(islandGreen)
 		if z.state == "error" {
 			tint = islandRed
 		} else if z.state == "cancel" {
 			tint = appearance.muted()
 		}
-		if c.h > 12 {
-			transferGlyphAccent(l.edgeBuffer, mid-2.5, 49, 275, mid, c.h/2, q, appearance.Accent, tint, 1, z.state == "error", z.state == "cancel")
+		q := 1.
+		if !z.reduce && !z.resultAt.IsZero() {
+			q = islandEase(float64(now.Sub(z.resultAt)) / float64(panelDuration(islandResult)))
 		}
-	} else if z.state == "ready" {
-		drawTransferArrows(l.edgeBuffer, mid, smoothStep(f.H/38))
-	} else {
-		pct := z.percent
-		body := z.detail
-		if pct >= 0 {
-			body = fmt.Sprintf("%d%% · %s", pct, z.detail)
-		}
-		ev := &edgeEvent{Note: Note{App: "Nexora", Title: z.caption, Body: body}, status: true, progress: true}
-		p.paintCard(ev, mid, f.W, f.H, smoothStep(f.H/66), now)
+		transferGlyphAccent(l.edgeBuffer, mid-2.5, 49, 275, mid, c.h/2, q, appearance.Accent, tint, mix[zoneOutcome], z.state == "error", z.state == "cancel")
+	}
+	if z.drawReturn != nil {
+		z.drawReturn(l, mid, f, mix[zoneReturn])
 	}
 	panelConnectionMark(l.edgeBuffer, mid, c.h, now, z.reduce, 1)
 	if flying {
@@ -153,6 +135,7 @@ func (z *dropZone) render(now time.Time, scale, a float64) {
 		win.ShowWindow(z.win.Handle(), win.SW_SHOWNOACTIVATE)
 	}
 	if ok != 0 {
+		z.shadow.show(z.win.Handle(), dst, w, scale, c, 1)
 		z.contour = c
 		z.width = int32(w)
 		z.paintWidth = int(math.Round(float64(w) / scale))

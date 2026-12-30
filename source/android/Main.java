@@ -14,31 +14,41 @@ public class Main extends Activity {
  LinearLayout box;
  SharedPreferences p;
  TextView status,hot,replyInfo,recoverInfo,lanAddress;
- Button receivedClipboard;
+ Button receivedClipboard,updateHome,installUpdate,checkUpdate;
+ TextView updateStatus;
+ ReleaseVersion clientVersion;
  static volatile Main active;
  CheckBox lockedReplies;
  Handler timer=new Handler(Looper.getMainLooper());
+ static void setIfChanged(TextView v,String text){
+  if(v!=null&&!android.text.TextUtils.equals(v.getText(),text))v.setText(text);
+ }
+ Boolean lastConnected;
  Runnable refresh=new Runnable(){public void run(){
+ if(active!=Main.this||isFinishing()||isDestroyed())return;
  Relay.ensureConnected(Main.this);
- boolean access=getSystemService(NotificationManager.class).isNotificationListenerAccessGranted(new ComponentName(Main.this,Relay.class));
- computer.setText(p.getString("pc",paired()?Lang.t("Привязанный ПК"):Lang.t("Подключи компьютер")));
- status.setText(Lang.status(p.getString("status","Открой Nexora на ПК и отсканируй QR-код")));
- recoverInfo.setText(access?(Relay.connected?Lang.t("Служба подключена"):Lang.t("Восстанавливаю связь")):Lang.t("Нет доступа к уведомлениям"));
- replyInfo.setText(Lang.status(Relay.replyStatus));replyInfo.setVisibility(Relay.replyStatus.isEmpty()?View.GONE:View.VISIBLE);
+ boolean access=Relay.accessGranted(Main.this);
+ setIfChanged(computer,p.getString("pc",paired()?Lang.t("Привязанный ПК"):Lang.t("Подключи компьютер")));
+ setIfChanged(status,Lang.status(p.getString("status","Открой Nexora на ПК и отсканируй QR-код")));
+ setIfChanged(recoverInfo,access?(Relay.connected?Lang.t("Служба подключена"):Lang.t("Восстанавливаю связь")):Lang.t("Нет доступа к уведомлениям"));
+ setIfChanged(replyInfo,Lang.status(Relay.replyStatus));replyInfo.setVisibility(Relay.replyStatus.isEmpty()?View.GONE:View.VISIBLE);
  if(lockedReplies!=null){
   boolean can=Build.VERSION.SDK_INT>=31&&p.getBoolean("replies",false)&&PairStore.has();
   lockedReplies.setEnabled(can);
   if(lockedReplies.isChecked()!=(can&&p.getBoolean("replies_locked",false)))lockedReplies.setChecked(can&&p.getBoolean("replies_locked",false));
  }
  Hotspot h=Hotspot.instance;
- if(lanAddress!=null){lanAddress.setVisibility(PairStore.lan()?View.VISIBLE:View.GONE);if(PairStore.lan())lanAddress.setText(Lang.t("IP телефона: ")+LanLink.localAddress());}
+ if(lanAddress!=null){lanAddress.setVisibility(PairStore.lan()?View.VISIBLE:View.GONE);if(PairStore.lan())setIfChanged(lanAddress,Lang.t("IP телефона: ")+LanLink.localAddress());}
  boolean linked=h!=null&&(PairStore.lan()?LanLink.connected():h.proximity.wake.linked());
- connection.setText(linked?Lang.t(PairStore.lan()?"На связи · локальная сеть":"На связи · Bluetooth"):h!=null?Lang.t("Автосвязь включена"):Lang.t("Нет автосвязи"));
+ setIfChanged(connection,linked?Lang.t(PairStore.lan()?"На связи · локальная сеть":"На связи · Bluetooth"):h!=null?Lang.t("Автосвязь включена"):Lang.t("Нет автосвязи"));
+ if(lastConnected==null||lastConnected!=linked){lastConnected=linked;
  connection.setTextColor(linked?ui.palette.success:ui.MUTED);
  connectionLine.setBackground(ui.shape(linked?ui.palette.success:ui.palette.outline,3));
- hot.setText(DropInbox.transfer);hot.setVisibility(DropInbox.transfer.isEmpty()?View.GONE:View.VISIBLE);
+ }
+ setIfChanged(hot,DropInbox.transfer);hot.setVisibility(DropInbox.transfer.isEmpty()?View.GONE:View.VISIBLE);
  if(receivedClipboard!=null)receivedClipboard.setEnabled(ClipboardBridge.available(Main.this));
- timer.postDelayed(this,1500);
+ AndroidUpdates.render(Main.this);
+ timer.postDelayed(this,page==0?1500:3500);
  }};
  BridgeStyle ui;
  final ScrollView[] pages=new ScrollView[3];
@@ -48,11 +58,13 @@ public class Main extends Activity {
  TextView computer,connection;
  View connectionLine;
  void section(String title){box=ui.card(content);ui.text(box,title,19,ui.INK);}
+ AppChoices appChoices;
  int navGeneration;
  void select(int n,boolean motion){
+  if(n==1&&appChoices!=null)appChoices.open();
   int old=page;
   int generation=++navGeneration;page=n;
-  boolean animate=motion&&old!=n&&android.animation.ValueAnimator.areAnimatorsEnabled();
+  boolean animate=p.getBoolean("ui_motion",true)&&motion&&old!=n&&android.animation.ValueAnimator.areAnimatorsEnabled();
   for(int i=0;i<3;i++){
    boolean on=i==n;
    ScrollView v=pages[i];v.animate().cancel();v.setAlpha(1);v.setTranslationY(0);
@@ -117,7 +129,7 @@ public class Main extends Activity {
   if(!paired())return;
   p.edit().putBoolean("automatic",networkSetup()||granted()).putBoolean("proximity",!networkSetup()&&granted()&&advertise())
    .putBoolean("direct_wifi",!networkSetup()&&Build.VERSION.SDK_INT>=29&&apGranted()).remove("native_p2p")
-   .putBoolean("camera_drop",true).apply();
+   .apply();
   if(networkSetup()||granted())Resume.resume(this);
  }
  public void onRequestPermissionsResult(int code,String[] perms,int[] result){
@@ -196,6 +208,7 @@ public class Main extends Activity {
  computer=ui.text(box,"",25,ui.INK);
  status=ui.text(box,"",14,ui.MUTED);
  hot=ui.text(box,"",14,ui.ACCENT);
+ updateHome=ui.action(box,"",true,v->AndroidUpdates.prompt(this));
  section(Lang.t("Передача"));
  label(Lang.t("Перетащи файл или вкладку к верхнему краю экрана ПК. Файлы сохраняются в Download/PhoneBridge."),15);
  ui.action(box,Lang.t("Полученные файлы и ссылки"),true,v->startActivity(new Intent(this,InboxActivity.class)));
@@ -210,7 +223,7 @@ public class Main extends Activity {
  button(Lang.t("Подключение и разрешения"),v->{p.edit().remove("miuiReviewed").apply();beginSetup();});
  createPage(frame,2);
  section(Lang.t("Устройства"));
- String version="1.1.23";
+ String version="1.2.1";
  try{version=getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(android.content.pm.PackageManager.NameNotFoundException ignored){}
  label(Build.MODEL+"  ·  Android "+Build.VERSION.RELEASE+"\nNexora "+version,15);
  Button forget=ui.action(box,Lang.t("Забыть компьютер"),false,v->new AlertDialog.Builder(this).setTitle(Lang.t("Отключить компьютер?")).setMessage(Lang.t("Для новой привязки понадобится QR-код.")).setNegativeButton(Lang.t("Отмена"),null).setPositiveButton(Lang.t("Забыть"),(d,w)->{
@@ -218,12 +231,14 @@ public class Main extends Activity {
  }).show());ui.style(forget,Palette.mix(ui.PAPER,ui.palette.error,.12),ui.palette.error);
  section(Lang.t("Оформление"));
  button(Lang.english()?"Language · English":"Язык · Русский",v->new AlertDialog.Builder(this).setTitle("Language / Язык").setSingleChoiceItems(new String[]{"Русский","English"},Lang.english()?1:0,(d,i)->{p.edit().putString("language",i==1?"en":"ru").apply();Hotspot h=Hotspot.instance;if(h!=null)h.refreshNotification();d.dismiss();recreate();}).setNegativeButton(Lang.t("Отмена"),null).show());
- button(Lang.t("Тема · ")+ui.palette.name,v->new AlertDialog.Builder(this).setTitle(Lang.t("Тема Nexora"))
-  .setSingleChoiceItems(Palette.NAMES,java.util.Arrays.asList(Palette.NAMES).indexOf(ui.palette.name),(d,i)->{
-   p.edit().putString(BridgeStyle.THEME_KEY,Palette.NAMES[i]).apply();d.dismiss();recreate();
-  }).setNegativeButton(Lang.t("Отмена"),null).show());
+ DockEditor.themes(ui,box,ui.palette.name,name->{if(!p.contains(DockStyle.KEY))DockStyle.load().save();p.edit().putString(BridgeStyle.THEME_KEY,name).apply();recreate();});
+ CheckBox animations=new CheckBox(this);ui.toggle(animations);animations.setText(DockStyle.tr("Анимации интерфейса","Interface animations"));
+ animations.setChecked(p.getBoolean("ui_motion",true));animations.setOnCheckedChangeListener((v,on)->p.edit().putBoolean("ui_motion",on).apply());box.addView(animations);
+ section(DockStyle.tr("Верхний док","Top dock"));
+ ui.action(box,DockStyle.tr("Камера и карточки","Camera and cards"),true,v->CameraDrop.adjust(this));
  button(Lang.t("Проверить анимацию камеры"),v->CameraDrop.preview(this));
- button(Lang.t("Положение кольца"),v->CameraDrop.adjust(this));
+ section(DockStyle.tr("Обновления","Updates"));
+ AndroidUpdates.controls(this,box);
  section(Lang.t("Служба уведомлений"));
  recoverInfo=label("",15);
  button(Lang.t("Доступ к уведомлениям"),v->startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
@@ -243,30 +258,12 @@ public class Main extends Activity {
  section(Lang.t("Приложения"));
  label(Lang.t("На компьютер поступают только уведомления выбранных приложений. Они могут содержать личные данные и коды."),14);
  EditText search=new EditText(this);search.setHint(Lang.t("Поиск приложений"));search.setHintTextColor(ui.MUTED);search.setTextColor(ui.INK);search.setTextSize(15);search.setSingleLine(true);search.setBackground(ui.material(ui.palette.field,ui.palette.field,15,true));search.setPadding(ui.dp(14),ui.dp(12),ui.dp(14),ui.dp(12));box.addView(search);
- LinearLayout choices=ui.column();box.addView(choices);
- search.addTextChangedListener(new android.text.TextWatcher(){
-  public void beforeTextChanged(CharSequence t,int a,int b,int c){}
-  public void onTextChanged(CharSequence t,int a,int b,int c){}
-  public void afterTextChanged(android.text.Editable t){
-   String q=t.toString().trim().toLowerCase(Locale.ROOT);
-   for(int j=0;j<choices.getChildCount();j++){View row=choices.getChildAt(j);row.setVisibility(row.getTag().toString().contains(q)?View.VISIBLE:View.GONE);}
-  }
- });
- PackageManager pm=getPackageManager();
- List<ResolveInfo> apps=pm.queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),0);
- Collections.sort(apps,new ResolveInfo.DisplayNameComparator(pm));
- Set<String> seen=new HashSet<>();
- for(ResolveInfo info:apps){
- String id=info.activityInfo.packageName;
- if(!seen.add(id)||id.equals(getPackageName()))continue;
- CheckBox c=new CheckBox(this);c.setText(info.loadLabel(pm));c.setTag((c.getText()+" "+id).toLowerCase(Locale.ROOT));ui.toggle(c);c.setChecked(p.getBoolean("allow:"+id,false));
- c.setOnCheckedChangeListener((v,on)->p.edit().putBoolean("allow:"+id,on).apply());choices.addView(c);
- }
+ appChoices=new AppChoices(this,box,search);
  select(b==null?0:b.getInt("page",0),false);
  }
  protected void onResume(){
-  super.onResume();active=this;applySetup();refresh.run();
+  super.onResume();active=this;AndroidUpdates.resume(this);applySetup();refresh.run();
   if(!p.getBoolean("setup104",false))beginSetup();else advance();
  }
- protected void onPause(){active=null;timer.removeCallbacks(refresh);super.onPause();}
+ protected void onPause(){if(active==this)active=null;timer.removeCallbacks(refresh);super.onPause();}
 }

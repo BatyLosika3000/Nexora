@@ -62,6 +62,10 @@ func (s *Server) setLANHint(host string) bool {
 	}
 	s.lanMu.Lock()
 	s.lanHint = host
+	select {
+	case s.lanChanged <- struct{}{}:
+	default:
+	}
 	s.lanMu.Unlock()
 	return true
 }
@@ -87,47 +91,69 @@ func findLANPhone(ctx context.Context, key []byte) string {
 	if lanNetworks == nil || lanEnableBroadcast == nil || lanOnLink == nil {
 		return ""
 	}
-	for i, n := range lanNetworks() {
-		if i >= 8 || ctx.Err() != nil {
-			return ""
+	ctx, cancel := context.WithTimeout(ctx, 650*time.Millisecond)
+	defer cancel()
+	// One deadline for all adapters, even when some networks never reply.
+	results := make(chan string, 8)
+	pending := 0
+	for _, n := range lanNetworks() {
+		if pending == cap(results) || ctx.Err() != nil {
+			break
 		}
 		dest := broadcastIP(n)
 		if dest == nil {
 			continue
 		}
-		u, e := net.ListenUDP("udp4", &net.UDPAddr{IP: n.IP})
-		if e != nil {
-			continue
-		}
-		if lanEnableBroadcast(u) != nil {
-			u.Close()
-			continue
-		}
-		nonce := make([]byte, 16)
-		rand.Read(nonce)
-		u.SetDeadline(time.Now().Add(650 * time.Millisecond))
-		if _, e = u.WriteToUDP(reverseDiscoveryRequest(key, nonce), &net.UDPAddr{IP: dest, Port: 47521}); e != nil {
-			u.Close()
-			continue
-		}
-		b := make([]byte, 49)
-		host := ""
-		for {
-			count, r, e := u.ReadFromUDP(b)
-			if e != nil || ctx.Err() != nil {
-				break
+		pending++
+		go func(n net.IPNet, dest net.IP) { results <- probeLAN(ctx, n, dest, key) }(n, dest)
+	}
+	for ; pending > 0; pending-- {
+		select {
+		case <-ctx.Done():
+			return ""
+		case host := <-results:
+			if host != "" {
+				return host
 			}
-			if n.Contains(r.IP) && lanOnLink(r.IP.String()) == n.IP.String() && reverseDiscoveryValid(key, nonce, b[:count], r.IP) {
-				host = r.IP.String()
-				break
-			}
-		}
-		u.Close()
-		if host != "" {
-			return host
 		}
 	}
 	return ""
+}
+func probeLAN(ctx context.Context, n net.IPNet, dest net.IP, key []byte) string {
+	u, e := net.ListenUDP("udp4", &net.UDPAddr{IP: n.IP})
+	if e != nil {
+		return ""
+	}
+	defer u.Close()
+	stop := context.AfterFunc(ctx, func() { u.Close() })
+	defer stop()
+	if lanEnableBroadcast(u) != nil || ctx.Err() != nil {
+		return ""
+	}
+	nonce := make([]byte, 16)
+	if _, err := rand.Read(nonce); err != nil {
+		return ""
+	}
+	u.SetDeadline(time.Now().Add(650 * time.Millisecond))
+	if _, e = u.WriteToUDP(reverseDiscoveryRequest(key, nonce), &net.UDPAddr{IP: dest, Port: 47521}); e != nil {
+		return ""
+	}
+	b := make([]byte, 49)
+	for {
+		count, r, e := u.ReadFromUDP(b)
+		if e != nil || ctx.Err() != nil {
+			return ""
+		}
+		if n.Contains(r.IP) && reverseDiscoveryValid(key, nonce, b[:count], r.IP) && lanOnLink(r.IP.String()) == n.IP.String() {
+			return r.IP.String()
+		}
+	}
+}
+func lanRetry(failures int) time.Duration {
+	if failures <= 0 {
+		return 180 * time.Millisecond
+	}
+	return time.Duration(1<<min(3, failures-1)) * time.Second
 }
 func reverseLANAuth(c net.Conn, key []byte) bool {
 	if len(key) != 32 {
@@ -156,11 +182,13 @@ func (s *Server) startLAN() error {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s.lanCancel = cancel
+	s.lanChanged = make(chan struct{}, 1)
 	go s.runLAN(ctx)
 	return nil
 }
 func (s *Server) runLAN(ctx context.Context) {
 	var last string
+	failures := 0
 	for ctx.Err() == nil {
 		s.mu.Lock()
 		id := s.identity
@@ -174,8 +202,9 @@ func (s *Server) runLAN(ctx context.Context) {
 		}
 		s.lanMu.Lock()
 		hint := s.lanHint
+		changed := s.lanChanged
 		s.lanMu.Unlock()
-		candidates := []string{hint, last}
+		candidates := []string{last, hint}
 		used := map[string]bool{}
 		dial := func(host string) bool {
 			if host == "" || used[host] || lanOnLink == nil || ctx.Err() != nil {
@@ -212,13 +241,21 @@ func (s *Server) runLAN(ctx context.Context) {
 		}
 		if !connected && ctx.Err() == nil {
 			if host := findLANPhone(ctx, key); host != "" {
-				dial(host)
+				connected = dial(host)
 			}
+		}
+		if connected {
+			failures = 0
+		} else if failures < 5 {
+			failures++
 		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(1500 * time.Millisecond):
+		case <-changed:
+			failures = 0
+			last = ""
+		case <-time.After(lanRetry(failures)):
 		}
 	}
 }

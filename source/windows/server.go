@@ -32,6 +32,7 @@ type Note struct {
 	Time                 int64
 	Reply                bool
 	FileCount            int `json:"-"`
+	received             *receivedPaths
 }
 type packet struct {
 	Commit                                  string
@@ -48,12 +49,15 @@ type packet struct {
 	Note
 	IDs         []string
 	InvalidIDs  []string
+	ClosedIDs   []string
+	CloseBatch  string
 	Ack, Result string
 }
 type Server struct {
 	lanMu             sync.Mutex
 	lanCancel         context.CancelFunc
 	lanHint           string
+	lanChanged        chan struct{}
 	media             mediaSnapshot
 	mediaAt           time.Time
 	mediaPending      mediaCommand
@@ -95,6 +99,9 @@ type Server struct {
 	ids          []string
 	send         func(Note)
 	notify       func(update)
+	dismissNotes func(map[string]bool)
+	closed       map[string]bool
+	closeOrder   []string
 }
 
 func (s *Server) set(id Identity) {
@@ -128,6 +135,8 @@ func (s *Server) set(id Identity) {
 	s.seen = map[string]bool{}
 	s.invalid = map[string]bool{}
 	s.invalidOrder = nil
+	s.closed = nil
+	s.closeOrder = nil
 }
 func (s *Server) process(p packet) map[string]string {
 	s.expire()
@@ -177,13 +186,21 @@ func (s *Server) process(p packet) map[string]string {
 			s.status(id, localText("Уведомление изменилось или закрыто. Выбери новое сообщение"))
 		}
 	}
+	closedAck := s.acceptDismissals(p)
+	if p.Radio == nil && closedAck != "" {
+		return map[string]string{"ID": "closed", "ClosedAck": closedAck}
+	}
 	if p.Radio != nil {
 		if p.Media != nil {
 			s.updateMedia(*p.Media)
 		} else {
 			s.updateMedia(mediaSnapshot{})
 		}
-		return s.mediaReply(s.dropHeartbeat(*p.Radio))
+		result := s.mediaReply(s.dropHeartbeat(*p.Radio))
+		if closedAck != "" {
+			result["ClosedAck"] = closedAck
+		}
+		return result
 	}
 	ok := map[string]string{"Status": "ok"}
 	if p.LinkShare != "" {
@@ -225,6 +242,9 @@ func (s *Server) process(p packet) map[string]string {
 		}
 		if len(n.ID) != 36 || n.App == "" || len(n.Body) > 8192 {
 			return nil
+		}
+		if s.closed[n.ID] {
+			return ok
 		}
 		if !s.seen[n.ID] {
 			s.seen[n.ID] = true
@@ -320,6 +340,9 @@ func (s *Server) session(c io.ReadWriter) {
 			p.Radio.LAN = network
 			p.Radio.LANPeer = ""
 			if ch, ok := c.(*lanChannel); ok {
+				if addr, ok := ch.LocalAddr().(*net.TCPAddr); ok {
+					p.Radio.LANLocal = addr.IP.String()
+				}
 				if addr, ok := ch.RemoteAddr().(*net.TCPAddr); ok {
 					p.Radio.LANPeer = addr.IP.String()
 				}
@@ -341,13 +364,18 @@ func (s *Server) session(c io.ReadWriter) {
 			return
 		}
 		data, _ := json.Marshal(result)
-		nonce := make([]byte, 12)
-		rand.Read(nonce)
-		out := g.Seal(nonce, nonce, data, append(append([]byte{2}, challenge...), frame[:12]...))
-		if binary.Write(c, binary.BigEndian, uint32(len(out))) != nil {
+		// A single RFCOMM write carries the length, nonce and ciphertext.
+		prefix := make([]byte, 16, 16+len(data)+g.Overhead())
+		nonce := prefix[4:]
+		if _, err := rand.Read(nonce); err != nil {
 			return
 		}
-		if _, err = c.Write(out); err != nil {
+		out := g.Seal(prefix, nonce, data, append(append([]byte{2}, challenge...), frame[:12]...))
+		if len(out)-4 > 32768 {
+			return
+		}
+		binary.BigEndian.PutUint32(out, uint32(len(out)-4))
+		if n, err := c.Write(out); err != nil || n != len(out) {
 			return
 		}
 	}

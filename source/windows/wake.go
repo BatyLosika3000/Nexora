@@ -13,6 +13,12 @@ func (s *Server) wakeAllowed(session string) bool {
 	return err == nil && len(ticket) == 16 && len(b.WakeTicket) == 24 && session != "" && b.Session == session && s.proximity.enabled && b.Proximity && s.radio.fresh(time.Now())
 }
 func (s *Server) ring() {
+	if s.radio.info.LAN {
+		if s.radio.fresh(time.Now()) {
+			s.notifyLAN()
+		}
+		return
+	}
 	if s.wakeReady && s.radio.info.WakeLinked {
 		select {
 		case s.wakeCh <- struct{}{}:

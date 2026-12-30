@@ -2,6 +2,7 @@ package local.phonebridge;
 
 import android.app.*;
 import android.content.*;
+import android.content.res.AssetFileDescriptor;
 import android.database.Cursor;
 import android.net.*;
 import android.os.*;
@@ -17,8 +18,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import javax.net.ssl.*;
 import org.json.JSONObject;
 
-// Only user-selected content URIs. Files are staged in the app's private
-// cache to determine exact length and SHA-256, with no arbitrary storage access.
+// Only explicitly selected content URIs. No paths or broad storage permission.
 final class Upload {
  static final ExecutorService worker=Executors.newSingleThreadExecutor();
  static final AtomicBoolean busy=new AtomicBoolean();
@@ -44,7 +44,12 @@ final class Upload {
   if(matches(id)&&listener!=null&&!listener.isClosed())b.put("ReverseID",id).put("ReverseIP",listener.getInetAddress().getHostAddress()).put("ReversePort",listener.getLocalPort());
  }
  static void check(Context c,String pair)throws IOException{if(cancelled||!DropInbox.paired(c,pair))throw new IOException("cancelled");}
- static String percent(long n,long total){return total<=0?"100%":(int)Math.min(100,n*100.0/total)+"%";}
+ static void report(TransferProgress sample,String id,long sent,long total,UploadSheet dialog,String channel,String name){
+  int value=sample.sample(sent,total,SystemClock.elapsedRealtime());
+  if(value<0)return;
+  CameraDrop.update(id,value);
+  progress(dialog,channel+" · "+name+" · "+value+"%");
+ }
  static void progress(UploadSheet dialog,String text){
   status=text;
   long now=SystemClock.elapsedRealtime();if(now-lastUI<250)return;lastUI=now;
@@ -60,6 +65,41 @@ final class Upload {
   // Bound metadata bytes without imposing any limit on the file itself.
   while(name.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>550)name=name.substring(0,name.offsetByCodePoints(name.length(),-1));
   return name;
+ }
+ static UploadSource prepare(Context c,String pair,Uri uri,UploadSheet dialog,String name)throws Exception{
+  AssetFileDescriptor asset=c.getContentResolver().openAssetFileDescriptor(uri,"r");
+  if(asset==null)throw new IOException(Lang.t("Нет доступа к файлу"));
+  FileInputStream in;
+  long full=-1;
+  try{
+   // Declared slices may share a larger underlying file, even at offset zero.
+   if(asset.getStartOffset()==0&&asset.getDeclaredLength()==AssetFileDescriptor.UNKNOWN_LENGTH)
+    full=asset.getParcelFileDescriptor().getStatSize();
+   in=asset.createInputStream(); // owns and closes the descriptor
+  }catch(Exception e){asset.close();throw e;}
+  return UploadSource.prepare(c.getCacheDir(),in,full,new UploadSource.Observer(){
+   long lastMiB;
+   @Override public void check(long bytes)throws IOException{
+    Upload.check(c,pair);
+    long mib=bytes>>>20;
+    if(mib!=lastMiB&&SystemClock.elapsedRealtime()-lastUI>=250){
+     lastMiB=mib;progress(dialog,Lang.t("Подготовка · ")+name+" · "+mib+Lang.t(" МиБ"));
+    }
+   }
+  });
+ }
+ static String resolve(Context c,String pair,String id)throws Exception{
+  for(int n=0;n<3;n++){
+   check(c,pair);
+   if(n!=0)Thread.sleep(350L*n);
+   try{
+    JSONObject r=exchange(pair,new JSONObject().put("UploadQuery",id));
+    if(r==null||!id.equals(r.optString("ID")))return "";
+    String state=r.optString("Status");
+    if(!"pending".equals(state))return state;
+   }catch(Exception ignored){}
+  }
+  return "";
  }
  static void send(Activity a,ArrayList<Uri> uris){
   String pair=PairStore.get();
@@ -83,40 +123,48 @@ final class Upload {
      check(c,pair);
      String fileName=name(c,uri);
      if(!"content".equals(uri.getScheme()))throw new IOException(Lang.t("Выбери файл в проводнике"));
-     File temp=File.createTempFile("nexora-upload-",".tmp",c.getCacheDir());
-     String id=UUID.randomUUID().toString().replace("-","");
-     boolean delivered=false;
-     try{
-      MessageDigest digest=MessageDigest.getInstance("SHA-256");long size=0;
-      progress(dialog,Lang.t("Подготовка · ")+fileName);
-      try(InputStream in=c.getContentResolver().openInputStream(uri);OutputStream out=new FileOutputStream(temp)){
-       if(in==null)throw new IOException(Lang.t("Нет доступа к файлу"));
-       byte[] buf=new byte[128<<10];int n;
-       while((n=in.read(buf))!=-1){check(c,pair);if(n==0)continue;if(temp.getUsableSpace()<n)throw new IOException("space");out.write(buf,0,n);digest.update(buf,0,n);size+=n;progress(dialog,Lang.t("Подготовка · ")+fileName+" · "+(size/1048576)+Lang.t(" МиБ"));}
+     progress(dialog,Lang.t("Подготовка · ")+fileName);
+     try(UploadSource file=prepare(c,pair,uri,dialog,fileName)){
+      long size=file.size;
+      for(int pass=0;pass<2;pass++){
+       check(c,pair);
+       String id=UUID.randomUUID().toString().replace("-","");
+       boolean delivered=false;
+       try{
+        Hotspot h=Hotspot.instance;if(h==null)throw new IOException(Lang.t("Нет связи"));
+        currentId=id;offer=null;h.signal();
+        JSONObject details=new JSONObject().put("ID",id).put("Name",fileName)
+         .put("BatchID",batchId).put("Size",size).put("SHA256",file.sha256).put("Session",h.session);
+        WifiPresence.write(c,details);
+        JSONObject req=new JSONObject().put("Upload",details);
+        JSONObject r=null;
+        for(int attempt=0;attempt<3;attempt++){
+         check(c,pair);try{r=exchange(pair,req);}catch(Exception e){if(attempt==2)throw e;}
+         if(r!=null&&!"offline".equals(r.optString("Status")))break;
+         Thread.sleep(800);
+        }
+        if(r==null||!id.equals(r.optString("ID")))throw new IOException(Lang.t("ПК не поддерживает приём файлов"));
+        if("ok".equals(r.optString("Status"))){delivered=true;sent++;break;}
+        if(!"ready".equals(r.optString("Status")))throw new IOException(Lang.t("ПК не готов: ")+r.optString("Status"));
+        JSONObject first=new JSONObject(r.getString("Offer"));if(offer==null)offer=first;
+        CameraDrop.start(c,id,first.optBoolean("Bluetooth")?"bluetooth":"wifi");
+        if(first.optBoolean("Bluetooth"))sendBluetooth(c,pair,file,size,id,dialog,fileName,TransferProgress.chunkBytes(r.optInt("ChunkBytes")));
+        else sendWifi(c,pair,file,size,id,dialog,fileName);
+        delivered=true;sent++;
+        break;
+       }catch(TransferInterrupted failure){
+        // Retry only if the PC confirms that the incomplete copy was discarded.
+        // Never repeat an upload on an unknown result or a lost final ACK.
+        String result=resolve(c,pair,id);
+        if("ok".equals(result)){delivered=true;sent++;break;}
+        if(!TransferProgress.retry(pass,result))throw failure;
+        progress(dialog,Lang.t("Повторное подключение по Wi-Fi"));
+       }finally{
+        if(!delivered&&matchesOrCancelled(id))try{exchange(pair,new JSONObject().put("UploadCancel",id));}catch(Exception ignored){}
+        CameraDrop.dismiss(id);offer=null;currentId="";active=null;
+        Hotspot now=Hotspot.instance;if(now!=null)now.signal();
+       }
       }
-      Hotspot h=Hotspot.instance;if(h==null)throw new IOException(Lang.t("Нет связи"));
-      currentId=id;offer=null;h.signal();
-      JSONObject details=new JSONObject().put("ID",id).put("Name",fileName)
-       .put("BatchID",batchId).put("Size",size).put("SHA256",DropInbox.hex(digest.digest())).put("Session",h.session);
-      WifiPresence.write(c,details);
-      JSONObject req=new JSONObject().put("Upload",details);
-      JSONObject r=null;
-      for(int attempt=0;attempt<3;attempt++){
-       check(c,pair);try{r=exchange(pair,req);}catch(Exception e){if(attempt==2)throw e;}
-       if(r!=null&&!"offline".equals(r.optString("Status")))break;
-       Thread.sleep(800);
-      }
-      if(r==null||!id.equals(r.optString("ID")))throw new IOException(Lang.t("ПК не поддерживает приём файлов"));
-      if("ok".equals(r.optString("Status"))){delivered=true;sent++;continue;}
-      if(!"ready".equals(r.optString("Status")))throw new IOException(Lang.t("ПК не готов: ")+r.optString("Status"));
-      JSONObject first=new JSONObject(r.getString("Offer"));if(offer==null)offer=first;
-      CameraDrop.start(c,id,first.optBoolean("Bluetooth")?"bluetooth":"wifi");
-      if(first.optBoolean("Bluetooth"))sendBluetooth(c,pair,temp,size,id,dialog,fileName);
-      else sendWifi(c,pair,temp,size,id,dialog,fileName);
-      delivered=true;sent++;
-     }finally{
-      if(!delivered&&matchesOrCancelled(id))try{exchange(pair,new JSONObject().put("UploadCancel",id));}catch(Exception ignored){}
-      CameraDrop.dismiss(id);offer=null;currentId="";active=null;temp.delete();Hotspot now=Hotspot.instance;if(now!=null)now.signal();
      }
     }
    }catch(Exception e){error=cancelled?Lang.t("Передача отменена"):e instanceof IOException&&e.getMessage()!=null?e.getMessage():Lang.t("Не удалось передать файл");}
@@ -130,19 +178,21 @@ final class Upload {
   });
  }
  static boolean matchesOrCancelled(String id){return id.equals(currentId);}
- static JSONObject exchange(String pair,JSONObject q)throws Exception{return Link.exchange(pair.split("[|]"),q.toString().getBytes("UTF-8"));}
+ static JSONObject exchange(String pair,JSONObject q)throws Exception{return Link.exchange(pair.split("[|]"),q);}
  static boolean completed(String pair,String id){try{JSONObject r=exchange(pair,new JSONObject().put("UploadQuery",id));return r!=null&&"ok".equals(r.optString("Status"));}catch(Exception e){return false;}}
- static void sendBluetooth(Context c,String pair,File file,long size,String id,UploadSheet dialog,String name)throws Exception{
+ static void sendBluetooth(Context c,String pair,UploadSource file,long size,String id,UploadSheet dialog,String name,int block)throws Exception{
   long offset=0;
-  try(InputStream in=new FileInputStream(file)){
-   byte[] buf=new byte[12288];
+  TransferProgress sample=new TransferProgress();
+  try(InputStream in=file.open()){
+   byte[] buf=new byte[block];
+   int flags=Base64.NO_WRAP|(block==TransferProgress.MAX?Base64.URL_SAFE:0);
    int n;while((n=in.read(buf))!=-1){
     check(c,pair);if(n==0)continue;
-    JSONObject q=new JSONObject().put("UploadChunk",new JSONObject().put("ID",id).put("Offset",offset).put("Data",Base64.encodeToString(buf,0,n,Base64.NO_WRAP)));
+    JSONObject q=new JSONObject().put("UploadChunk",new JSONObject().put("ID",id).put("Offset",offset).put("Data",Base64.encodeToString(buf,0,n,flags)));
     JSONObject r=null;
     for(int tries=0;tries<2;tries++){try{r=exchange(pair,q);break;}catch(Exception e){if(tries==1)throw e;}}
     if(r==null||!id.equals(r.optString("ID"))||!"ok".equals(r.optString("Status"))||r.optLong("Offset")!=offset+n)throw new IOException(Lang.t("Ошибка Bluetooth"));
-    offset+=n;CameraDrop.update(id,size<=0?100:(int)(offset*100.0/size));progress(dialog,"Bluetooth · "+name+" · "+percent(offset,size));
+    offset+=n;report(sample,id,offset,size,dialog,"Bluetooth",name);
    }
   }
   check(c,pair);
@@ -215,7 +265,7 @@ final class Upload {
   }
   return new ArrayList<>(ips);
  }
- static void sendSecure(Context c,String pair,File file,long size,String id,UploadSheet dialog,String name,SSLContext ssl,Socket raw,String token,String channel)throws Exception{
+ static void sendSecure(Context c,String pair,UploadSource file,long size,String id,UploadSheet dialog,String name,SSLContext ssl,Socket raw,String token,String channel)throws Exception{
   active=raw;raw.setSoTimeout(3500);raw.setTcpNoDelay(true);
   boolean authenticated=false;
   try(SSLSocket tls=(SSLSocket)ssl.getSocketFactory().createSocket(raw,raw.getInetAddress().getHostAddress(),raw.getPort(),true)){
@@ -223,21 +273,23 @@ final class Upload {
    OutputStream out=tls.getOutputStream();out.write(token.getBytes("US-ASCII"));out.flush();
    if(tls.getInputStream().read()!=1)throw new IOException(Lang.t("Токен отклонён"));
    authenticated=true;tls.setSoTimeout(35000);
-   try(InputStream in=new FileInputStream(file)){
+   try(InputStream in=file.open()){
     int length;byte[] buf=new byte[128<<10];long sent=0;
-    while((length=in.read(buf))!=-1){check(c,pair);if(length==0)continue;out.write(buf,0,length);sent+=length;CameraDrop.update(id,size<=0?100:(int)(sent*100.0/size));progress(dialog,channel+" · "+name+" · "+percent(sent,size));}
+    TransferProgress sample=new TransferProgress();
+    while((length=in.read(buf))!=-1){check(c,pair);if(length==0)continue;out.write(buf,0,length);sent+=length;report(sample,id,sent,size,dialog,channel,name);}
     out.flush();
    }
    if(tls.getInputStream().read()!=1)throw new IOException(Lang.t("ПК не подтвердил сохранение"));
   }catch(Exception e){
-   if(authenticated){if(completed(pair,id))return;throw new TransferInterrupted();}
+   if(authenticated)throw new TransferInterrupted();
    throw e;
   }finally{active=null;}
  }
  static final class TransferInterrupted extends IOException {TransferInterrupted(){super(Lang.t("Обрыв передачи по Wi-Fi"));}}
- static void sendWifi(Context c,String pair,File file,long size,String id,UploadSheet dialog,String name)throws Exception{
+ static void sendWifi(Context c,String pair,UploadSource file,long size,String id,UploadSheet dialog,String name)throws Exception{
   long deadline=SystemClock.elapsedRealtime()+115000;
   long nextStatus=0;
+  String currentPin="";SSLContext ssl=null;
   while(SystemClock.elapsedRealtime()<deadline){
    check(c,pair);JSONObject o=offer;
    if(o==null){Thread.sleep(250);continue;}
@@ -255,7 +307,7 @@ final class Upload {
    Path path=route(c,o,direct,id);
    if(path==null){progress(dialog,direct?Lang.t("Wi-Fi Direct · ожидаю подключения"):Lang.t("Подключение по Wi-Fi · ожидаю локальную сеть"));Thread.sleep(500);continue;}
    String channel=direct?"Wi-Fi Direct":"Wi-Fi";
-   SSLContext ssl=ssl(pin);
+   if(ssl==null||!pin.equals(currentPin)){ssl=ssl(pin);currentPin=pin;}
    // Like PC→phone: first give the paired PC an authenticated reverse endpoint.
    // The TLS client is still Android; the PC's pinned certificate is unchanged.
    if(o.optBoolean("ReverseUpload")){

@@ -265,3 +265,75 @@ func TestReverseUploadRejectsPublicAddress(t *testing.T) {
 		t.Fatal("public destination accepted")
 	}
 }
+
+// An interrupted upload must leave no partial file and the next offer must
+// have its own receiver, token and integrity check.
+func TestUploadInterruptedThenNewOffer(t *testing.T) {
+	s := handoffServer(t)
+	data := bytes.Repeat([]byte{27}, smallFileLimit+53)
+	var first string
+	for pass, id := range []string{strings.Repeat("8", 32), strings.Repeat("9", 32)} {
+		o := beginTestUpload(t, s, "retry.bin", data, id)
+		if o.Bluetooth || o.Token == "" || o.Token == first {
+			t.Fatal("unexpected offer")
+		}
+		first = o.Token
+		cfg := &tls.Config{MinVersion: tls.VersionTLS13, InsecureSkipVerify: true, VerifyConnection: func(st tls.ConnectionState) error {
+			pin := sha256.Sum256(st.PeerCertificates[0].RawSubjectPublicKeyInfo)
+			if hex.EncodeToString(pin[:]) != o.Pin {
+				return fmt.Errorf("pin")
+			}
+			return nil
+		}}
+		c, e := tls.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", o.Port), cfg)
+		if e != nil {
+			t.Fatal(e)
+		}
+		c.SetDeadline(time.Now().Add(5 * time.Second))
+		_, e = c.Write([]byte(o.Token))
+		if e != nil {
+			t.Fatal(e)
+		}
+		var ack [1]byte
+		if _, e = io.ReadFull(c, ack[:]); e != nil || ack[0] != 1 {
+			t.Fatal("token", e)
+		}
+		if pass == 0 {
+			if _, e = c.Write(data[:201337]); e != nil {
+				t.Fatal(e)
+			}
+			c.Close()
+			deadline := time.Now().Add(3 * time.Second)
+			for {
+				s.mu.Lock()
+				state := s.uploadStatusLocked(id)["Status"]
+				s.mu.Unlock()
+				if state == "network" {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal(state)
+				}
+				time.Sleep(time.Millisecond)
+			}
+			if entries, e := os.ReadDir(s.uploadRoot); e != nil || len(entries) > 0 {
+				t.Fatal("unexpected partial file", entries, e)
+			}
+		} else {
+			if _, e = c.Write(data); e != nil {
+				t.Fatal(e)
+			}
+			if _, e = io.ReadFull(c, ack[:]); e != nil || ack[0] != 1 {
+				t.Fatal("save", e)
+			}
+			c.Close()
+			got, e := os.ReadFile(filepath.Join(s.uploadRoot, "retry.bin"))
+			if e != nil || !bytes.Equal(got, data) {
+				t.Fatal("retry", e)
+			}
+			if entries, e := os.ReadDir(s.uploadRoot); e != nil || len(entries) != 1 {
+				t.Fatal("duplicate", entries, e)
+			}
+		}
+	}
+}

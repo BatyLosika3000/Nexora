@@ -27,12 +27,12 @@ func mdParentColor(w walk.Widget) uint32 {
 }
 
 type mdSkin struct {
-	w                 walk.Widget
-	kind, role        string
-	hover             bool
-	layer             edgeLayer
-	rectW, rectH, dpi int
-	listBrush         win.HBRUSH
+	w          walk.Widget
+	kind, role string
+	hover      bool
+	layer      edgeLayer
+
+	listBrush win.HBRUSH
 }
 
 var mdSkins = map[win.HWND]*mdSkin{}
@@ -40,6 +40,10 @@ var mdComctl = windows.NewLazySystemDLL("comctl32.dll")
 var mdSetSubclass = mdComctl.NewProc("SetWindowSubclass")
 var mdDefSubclass = mdComctl.NewProc("DefSubclassProc")
 var mdRemoveSubclass = mdComctl.NewProc("RemoveWindowSubclass")
+
+// LPARAM is an integer for many messages. Keep its native representation
+// and copy only the fields defined by the two Win32 structure messages.
+var mdCopyField = dropKernel.NewProc("RtlMoveMemory")
 var mdSubclass uintptr
 
 func init() { mdSubclass = syscall.NewCallback(mdWindowProc) }
@@ -70,9 +74,26 @@ func mdWindowProc(hwnd win.HWND, msg uint32, wParam, lParam, id, ref uintptr) ui
 		return mdNativeDefault(hwnd, msg, wParam, lParam)
 	}
 	switch msg {
+	case win.BCM_GETIDEALSIZE:
+		if s.kind == "check" && lParam != 0 {
+			result := mdNativeDefault(hwnd, msg, wParam, lParam)
+			var size win.SIZE
+			mdCopyField.Call(uintptr(unsafe.Pointer(&size)), lParam, unsafe.Sizeof(size))
+			dpi := int32(max(96, int(win.GetDpiForWindow(hwnd))))
+			size.CX = max(size.CX+42*dpi/96, 295*dpi/96)
+			size.CY = max(size.CY, 34*dpi/96)
+			mdCopyField.Call(lParam, uintptr(unsafe.Pointer(&size)), unsafe.Sizeof(size))
+			return result
+		}
 	case win.WM_WINDOWPOSCHANGING:
 		if s.kind == "surface" && lParam != 0 {
-			(*win.WINDOWPOS)(unsafe.Pointer(lParam)).Flags |= win.SWP_NOCOPYBITS
+			address := lParam + unsafe.Offsetof(win.WINDOWPOS{}.Flags)
+			var flags uint32
+			mdCopyField.Call(uintptr(unsafe.Pointer(&flags)), address, unsafe.Sizeof(flags))
+			if flags&win.SWP_NOCOPYBITS == 0 {
+				flags |= win.SWP_NOCOPYBITS
+				mdCopyField.Call(address, uintptr(unsafe.Pointer(&flags)), unsafe.Sizeof(flags))
+			}
 		}
 	case win.WM_NCDESTROY:
 		s.layer.free()
@@ -97,20 +118,25 @@ func mdWindowProc(hwnd win.HWND, msg uint32, wParam, lParam, id, ref uintptr) ui
 	case win.WM_MOUSELEAVE:
 		s.hover = false
 		win.InvalidateRect(hwnd, nil, false)
-	case win.WM_CTLCOLORLISTBOX:
-		if s.kind == "combo" {
+	case win.WM_CTLCOLORLISTBOX, win.WM_CTLCOLOREDIT, win.WM_CTLCOLORSTATIC:
+		// Read-only and disabled fields receive WM_CTLCOLORSTATIC on the parent.
+		if (s.kind == "combo" && msg == win.WM_CTLCOLORLISTBOX) || (s.kind == "surface" && s.role == "field" && msg != win.WM_CTLCOLORLISTBOX) {
 			if s.listBrush == 0 {
 				b, _, _ := mdGdi.NewProc("CreateSolidBrush").Call(uintptr(mdColor(mdField)))
 				s.listBrush = win.HBRUSH(b)
 			}
 			if s.listBrush != 0 {
-				win.SetTextColor(win.HDC(wParam), win.COLORREF(mdColor(mdText)))
+				color := mdText
+				if lParam != 0 && !win.IsWindowEnabled(win.HWND(lParam)) {
+					color = mdDisabled
+				}
+				win.SetTextColor(win.HDC(wParam), win.COLORREF(mdColor(color)))
 				win.SetBkColor(win.HDC(wParam), win.COLORREF(mdColor(mdField)))
 				return uintptr(s.listBrush)
 			}
 		}
 	case win.WM_PAINT:
-		if s.kind == "button" || s.kind == "check" || s.kind == "combo" {
+		if s.kind == "surface" || s.kind == "slider" || s.kind == "button" || s.kind == "check" || s.kind == "combo" {
 			var ps win.PAINTSTRUCT
 			dc := win.BeginPaint(hwnd, &ps)
 			if dc != 0 {
@@ -120,59 +146,43 @@ func mdWindowProc(hwnd win.HWND, msg uint32, wParam, lParam, id, ref uintptr) ui
 			return 0
 		}
 	case win.WM_PRINTCLIENT:
-		if s.kind == "button" || s.kind == "check" || s.kind == "combo" {
+		if s.kind == "surface" || s.kind == "slider" || s.kind == "button" || s.kind == "check" || s.kind == "combo" {
 			s.paint(win.HDC(wParam))
 			return 0
 		}
 	case win.WM_ERASEBKGND:
-		if s.kind == "button" || s.kind == "check" || s.kind == "combo" {
+		if s.kind == "surface" || s.kind == "slider" || s.kind == "button" || s.kind == "check" || s.kind == "combo" {
 			return 1
 		}
 	}
 	out := mdNativeDefault(hwnd, msg, wParam, lParam)
 	switch msg {
-	case win.WM_SIZE, win.WM_DPICHANGED:
-		if s.kind == "surface" {
-			s.roundSurface()
-		}
+	case win.WM_SIZE, win.WM_DPICHANGED, win.WM_SHOWWINDOW:
 		if s.kind == "field" {
 			s.fieldMargins()
 		}
 		win.InvalidateRect(hwnd, nil, false)
-	case win.WM_ENABLE, win.WM_SETFOCUS, win.WM_KILLFOCUS, win.WM_LBUTTONDOWN, win.WM_LBUTTONUP, win.WM_KEYDOWN, win.WM_KEYUP, win.WM_SETTEXT, win.BM_SETSTATE, win.BM_SETCHECK, win.CB_SETCURSEL, win.CB_RESETCONTENT:
+	case win.TBM_SETPOS, win.WM_ENABLE, win.WM_SETFOCUS, win.WM_KILLFOCUS, win.WM_LBUTTONDOWN, win.WM_LBUTTONUP, win.WM_KEYDOWN, win.WM_KEYUP, win.WM_SETTEXT, win.BM_SETSTATE, win.BM_SETCHECK, win.CB_SETCURSEL, win.CB_RESETCONTENT:
 		win.InvalidateRect(hwnd, nil, false)
 	}
 	return out
 }
-func (s *mdSkin) roundSurface() {
-	h := s.w.Handle()
-	var r win.RECT
-	if !win.GetClientRect(h, &r) || r.Right <= 0 || r.Bottom <= 0 {
+func (s *mdSkin) paintSurface(dc win.HDC, w, h int, scale float64) {
+	if w <= 0 || h <= 0 {
 		return
 	}
-	dpi := max(96, s.w.DPI())
-	w, ht := int(r.Right), int(r.Bottom)
-	if w == s.rectW && ht == s.rectH && dpi == s.dpi {
-		return
-	}
-	s.rectW, s.rectH, s.dpi = w, ht, dpi
-	radius := 24
-	if s.role == "card" {
-		radius = 18
-	}
-	if s.role == "status" {
-		radius = 20
-	}
-	if s.role == "field" {
-		radius = 12
-	}
-	diameter := uintptr(min(w, ht, radius*2*dpi/96))
-	region, _, _ := mdGdi.NewProc("CreateRoundRectRgn").Call(0, 0, uintptr(w+1), uintptr(ht+1), diameter, diameter)
-	if region != 0 {
-		if ok, _, _ := dropUser.NewProc("SetWindowRgn").Call(uintptr(h), region, 1); ok == 0 {
-			win.DeleteObject(win.HGDIOBJ(region))
+	b := &s.layer
+	if b.w != w || b.h != h || b.scale != scale {
+		if !b.prepare(w, h, scale) {
+			return
 		}
+		base := mdSurface
+		if bg, ok := s.w.Background().(*walk.SolidColorBrush); ok {
+			base = mdRGB(bg.Color())
+		}
+		b.desktopSurface(s.role, mdParentColor(s.w), base, mdPrimary)
 	}
+	win.BitBlt(dc, 0, 0, int32(w), int32(h), b.dc, 0, 0, win.SRCCOPY)
 }
 func (s *mdSkin) fieldMargins() {
 	h := s.w.Handle()
@@ -199,6 +209,10 @@ func (s *mdSkin) paint(dc win.HDC) {
 	}
 	w, ht := int(r.Right), int(r.Bottom)
 	scale := float64(max(96, s.w.DPI())) / 96
+	if s.kind == "surface" {
+		s.paintSurface(dc, w, ht, scale)
+		return
+	}
 	if !s.layer.prepare(w, ht, scale) {
 		return
 	}
@@ -210,7 +224,10 @@ func (s *mdSkin) paint(dc win.HDC) {
 	W, H := float64(w)/scale, float64(ht)/scale
 	enabled := win.IsWindowEnabled(h)
 	focus := win.GetFocus() == h
-	pressed := win.SendMessage(h, win.BM_GETSTATE, 0, 0)&win.BST_PUSHED != 0
+	pressed := false
+	if s.kind == "button" || s.kind == "check" {
+		pressed = win.SendMessage(h, win.BM_GETSTATE, 0, 0)&win.BST_PUSHED != 0
+	}
 	if s.kind == "combo" {
 		pressed = win.SendMessage(h, win.CB_GETDROPPEDSTATE, 0, 0) != 0
 	}
@@ -234,27 +251,47 @@ func (s *mdSkin) paint(dc win.HDC) {
 		} else {
 			b.box(W/2, H/2, W-2, H-2, H/2-1, bg, 1)
 		}
+		if s.role == "primary" && enabled {
+			end := uint32(0xa895ff)
+			if mdOnPrimary > 0xaaaaaa {
+				end = 0x6045ad
+			}
+			b.primaryWash(bg, end)
+		}
+	case *walk.Slider:
+		var thumb win.RECT
+		win.SendMessage(h, win.WM_USER+25, 0, uintptr(unsafe.Pointer(&thumb))) // TBM_GETTHUMBRECT
+		pos := float64(thumb.Left+thumb.Right) / 2 / scale
+		if thumb.Right <= thumb.Left {
+			pos = 9 + (W-18)*float64(v.Value()-v.MinValue())/float64(max(1, v.MaxValue()-v.MinValue()))
+		}
+		pos = max(7, min(W-7, pos))
+		b.box(W/2, H/2, W-14, 4, 2, edgeTint(parent, mdText, .18), 1)
+		b.box((pos+7)/2, H/2, pos-7, 4, 2, mdPrimary, 1)
+		if focus || s.hover {
+			b.box(pos, H/2, 20, 20, 10, mdPrimary, .22)
+		}
+		b.box(pos, H/2, 13, 13, 6.5, mdPrimary, 1)
+		b.box(pos, H/2, 5, 5, 2.5, parent, 1)
 	case *walk.CheckBox:
 		text = v.Text()
-		x = 39
+		x = 46
 		if !enabled {
 			fg = mdDisabled
 		}
 		if s.hover || focus {
 			b.box(W/2, H/2, W-2, H-2, 12, edgeTint(parent, mdText, .06), 1)
 		}
-		// Native checkbox state, visually represented as an MD3 check.
-		col := uint32(mdOutline)
-		if focus {
-			col = mdPrimary
-		}
+		// Keep the native checkbox for tab order, keyboard and accessibility.
+		track, knob, cx := edgeTint(parent, mdText, .22), mdText, 10.
 		if v.Checked() {
-			b.box(17, H/2, 20, 20, 5, mdPrimary, 1)
-			b.strokePath([]edgePoint{{12, H / 2}, {16, H/2 + 4}, {23, H/2 - 4}}, 2.0, mdOnPrimary, 1)
-		} else {
-			b.box(17, H/2, 20, 20, 5, col, 1)
-			b.box(17, H/2, 17, 17, 3.8, parent, 1)
+			track, knob, cx = mdPrimary, mdOnPrimary, 25
 		}
+		if focus {
+			b.box(17.5, H/2, 35, 23, 11.5, mdPrimary, .48)
+		}
+		b.box(17.5, H/2, 33, 19, 9.5, track, 1)
+		b.box(cx, H/2, 13, 13, 6.5, knob, 1)
 	case *walk.ComboBox:
 		text = v.Text()
 		if text == "" {
@@ -302,6 +339,12 @@ func mdStyleMain(m walk.Form) {
 		on = 0
 	}
 	h := m.Handle()
+	// Walk paints the client composite separately from the top-level HWND.
+	// Its background must never overwrite the newly visible page.
+	if root := m.AsContainerBase(); root != nil {
+		client := root.Handle()
+		win.SetWindowLongPtr(client, win.GWL_STYLE, win.GetWindowLongPtr(client, win.GWL_STYLE)|win.WS_CLIPCHILDREN)
+	}
 	win.SetWindowLongPtr(h, win.GWL_STYLE, win.GetWindowLongPtr(h, win.GWL_STYLE)|win.WS_CLIPCHILDREN)
 	mdTitleDwm.Call(uintptr(h), 20, uintptr(unsafe.Pointer(&on)), 4)
 	caption, text := uint32(mdColor(mdBase)), uint32(mdColor(mdText))
@@ -322,12 +365,13 @@ func mdStyleMain(m walk.Form) {
 			case "md-field":
 				mdAttach(v, "surface", "field")
 			}
-			if s := mdSkins[v.Handle()]; s != nil {
-				s.roundSurface()
-			}
+
 			for i := 0; i < v.Children().Len(); i++ {
 				style(v.Children().At(i))
 			}
+		case *walk.Slider:
+			mdAttach(v, "slider", "")
+			v.ValueChanged().Attach(func() { v.Invalidate() })
 		case *walk.PushButton:
 			role := v.Name()
 			if role == "" {
@@ -345,10 +389,7 @@ func mdStyleMain(m walk.Form) {
 		case *walk.LineEdit:
 			v.SetTextColor(mdColor(mdText))
 			mdStyleField(v)
-		case *walk.CustomWidget:
-			if v.Name() == localText("Уведомления") || v.Name() == localText("Передача") || v.Name() == localText("Настройки") {
-				mdAttach(v, "nav", "")
-			}
+
 		}
 	}
 	for i := 0; i < m.Children().Len(); i++ {

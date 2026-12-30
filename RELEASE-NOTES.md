@@ -1,25 +1,11 @@
-# Nexora v1.1.24 — public preview
+## Nexora 1.2.1
 
-Windows 1.1.24 · Android 1.1.23 · browser extension 1.1.24
+- **Windows x64** — при закрытии окна настроек завершается отдельный процесс интерфейса. Nexora продолжает работать в трее. При сворачивании окно остаётся в памяти.
+- **Android** — команда «Отправить на ПК» для выделенного текста в совместимых приложениях. Через «Поделиться» можно передать несколько фото и отдельно скопировать подпись в буфер ПК. Для изображений и TXT доступно «Открыть с помощью».
+- **Обновление** — в Windows с 1.2.0-alpha9 и на Android с 1.2.0-alpha10 проверьте обновления на каждом устройстве и подтвердите установку. Промежуточные версии не требуются.
 
-## Highlights
-- Local Android–Windows integration with Wi-Fi/Ethernet-only and Bluetooth + Wi-Fi modes.
-- Notifications, supported quick replies, file transfers, browser handoff, media control and customizable top panel.
-- Stable installation and browser Native Messaging registration. Initial unpacked extension installation still requires browser confirmation.
-- Russian and English interfaces.
+### Windows and Android
 
-## Installation
-Download the Windows ZIP and Android APK from the release assets. Extract the Windows ZIP and keep the EXE and radio DLL together. Install the Android APK on Android 10+. Existing pairings remain compatible when updating in the same mode. See START-EN.txt and START-RU.txt.
+Closing the Windows dashboard releases its separate UI process while the tray app stays active. Android adds a selection menu action, optional caption copying when sharing images, and Open with support for images and plain text files. Check for updates on both devices.
 
-## Known limitations
-- Preview build, not a fully validated stable release. Physical hardware and browser testing is incomplete.
-- No internet relay; devices must have a supported local connectivity path.
-- Windows executable is not Authenticode-signed. Do not disable Defender or the firewall.
-- No automatic extension-store installation; initial confirmation in the browser is required.
-- Report bugs without sharing pairing credentials, QR codes, personal content or full diagnostic logs.
-
-## Русский
-Предварительная публичная версия: Windows 1.1.24, Android 1.1.23.
-Два режима подключения, файлы и уведомления, музыкальный плеер, передача
-вкладок, восстановление регистрации браузерного расширения.
-Перед использованием прочитай START-RU.txt. Не отключай средства защиты.
+For a new installation, extract the Windows ZIP and run Nexora-1.2.1.exe alongside Nexora.Radio.dll. Install Nexora-1.2.1.apk on Android. The Windows executable is unsigned.

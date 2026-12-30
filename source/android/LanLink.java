@@ -19,6 +19,28 @@ final class LanLink {
  static String peer="";static volatile String lastHost="";
  static volatile long lastOK;
  static volatile Endpoint endpoint;
+ static volatile long routeUntil;
+ static void networkChanged(){
+  routeUntil=0;Endpoint e=endpoint;
+  if(e!=null)e.pulse.reset();
+ }
+ static void advertise(JSONObject b)throws Exception{
+  Endpoint e=endpoint;
+  String host=lastHost;
+  if(e==null||e.closed||e.udp==null||host.isEmpty()||!connected())return;
+  byte[] token=new byte[16];Link.rng.nextBytes(token);
+  long now=SystemClock.elapsedRealtime();
+  synchronized(e.pulse){
+   if(e.pulse.issue(host,now,token)){
+    b.put("LanTicket",Base64.encodeToString(token,Base64.NO_WRAP));
+    b.put("LanProbe",!e.pulse.confirmed(host,now));
+   }
+  }
+ }
+ static boolean eventsReady(){
+  Endpoint e=endpoint;
+  return e!=null&&!e.closed&&e.udp!=null&&e.pulse.confirmed(lastHost,SystemClock.elapsedRealtime());
+ }
  static final Object guard=new Object();
  static boolean connected(){return lastOK!=0&&SystemClock.elapsedRealtime()-lastOK<22000;}
  static boolean privateIP(String value){
@@ -27,7 +49,7 @@ final class LanLink {
   for(int i=0;i<4;i++){n[i]=Integer.parseInt(parts[i]);if(n[i]>255)return false;}
   return n[0]==10||(n[0]==172&&n[1]>=16&&n[1]<=31)||(n[0]==192&&n[1]==168);
  }
- static void end(){synchronized(guard){Socket c=socket;socket=null;if(c!=null)try{c.close();}catch(IOException ignored){}Endpoint current=endpoint;endpoint=null;if(current!=null)current.close();peer="";lastOK=0;lastHost="";}}
+ static void end(){synchronized(guard){routeUntil=0;Socket c=socket;socket=null;if(c!=null)try{c.close();}catch(IOException ignored){}Endpoint current=endpoint;endpoint=null;if(current!=null)current.close();peer="";lastOK=0;lastHost="";}}
  static final class Path{
   final Network net;final InetAddress local;final IpPrefix prefix;final int bits;
   Path(Network n,LinkAddress a){net=n;local=a.getAddress();bits=a.getPrefixLength();prefix=new IpPrefix(local,bits);}
@@ -56,21 +78,28 @@ final class LanLink {
   return routes.get(0);
  }
  static final class Endpoint implements Closeable {
+  final LanPulse pulse=new LanPulse();
   final Path path;final byte[] key;final ServerSocket tcp;volatile DatagramSocket udp;volatile boolean closed;
   final java.util.concurrent.ArrayBlockingQueue<Socket> pending=new java.util.concurrent.ArrayBlockingQueue<>(1);
   Endpoint(Path p,byte[] k)throws IOException{
-   path=p;key=k;tcp=new ServerSocket();try{tcp.setReuseAddress(true);tcp.bind(new InetSocketAddress(path.local,PORT),4);tcp.setSoTimeout(1500);}catch(IOException e){tcp.close();throw e;}
+   path=p;key=k;tcp=new ServerSocket();try{tcp.setReuseAddress(true);tcp.bind(new InetSocketAddress(path.local,PORT),4);}catch(IOException e){tcp.close();throw e;}
    Thread thread=new Thread(this::discovery,"Nexora-LAN-discovery");thread.setDaemon(true);thread.start();
    Thread acceptor=new Thread(this::acceptLoop,"Nexora-LAN-accept");acceptor.setDaemon(true);acceptor.start();
   }
   void discovery(){
    try(DatagramSocket u=new DatagramSocket(null)){
     udp=u;if(closed)return;
-    path.net.bindSocket(u);u.setBroadcast(true);u.bind(new InetSocketAddress(PORT));u.setSoTimeout(2000);
+    path.net.bindSocket(u);u.setBroadcast(true);u.bind(new InetSocketAddress(PORT));
+    byte[] b=new byte[49];DatagramPacket request=new DatagramPacket(b,b.length);
     while(!closed){
-     byte[] b=new byte[49];DatagramPacket request=new DatagramPacket(b,b.length);
-     try{u.receive(request);}catch(SocketTimeoutException timeout){continue;}
+     request.setLength(b.length);u.receive(request);
      InetAddress remote=request.getAddress();
+     if(request.getLength()==16){
+      if(this==endpoint&&pulse.accept(remote.getHostAddress(),SystemClock.elapsedRealtime(),b,16)){
+       Hotspot h=Hotspot.instance;if(h!=null)h.signal(true);
+      }
+      continue;
+     }
      if(request.getLength()!=48||!path.contains(remote))continue;
      byte[] nonce=Arrays.copyOfRange(b,0,16);
      if(!MessageDigest.isEqual(Arrays.copyOfRange(b,16,48),mac(key,"Nexora reverse discovery v1 request",nonce,null)))continue;
@@ -113,17 +142,22 @@ final class LanLink {
   if(!allowed(p))throw new IOException("LAN disabled");
   String next=p[2];if(!next.equals(peer)){end();peer=next;}
   try{
-   Path path=selectPath(lastHost.isEmpty()?p[1]:lastHost);
+   Endpoint prior=endpoint;
+   long now=SystemClock.elapsedRealtime();
+   boolean cached=prior!=null&&!prior.closed&&now<routeUntil;
+   Path path=cached?prior.path:selectPath(lastHost.isEmpty()?p[1]:lastHost);
    Endpoint current;
    synchronized(guard){if(!allowed(p))throw new IOException("LAN disabled");current=endpoint;
-   if(current==null||current.closed||!current.path.local.equals(path.local)||!current.path.net.equals(path.net)){
+   if(current==null||current.closed||!current.path.local.equals(path.local)||!current.path.net.equals(path.net)||current.path.bits!=path.bits){
     end();peer=next;current=new Endpoint(path,Base64.decode(next,Base64.URL_SAFE|Base64.NO_WRAP|Base64.NO_PADDING));endpoint=current;
-   }}
+   }
+   if(!cached)routeUntil=now+5000;
+   }
    if(socket==null||socket.isClosed()){Socket accepted=current.accept();synchronized(guard){if(endpoint!=current||!allowed(p)){accepted.close();throw new IOException("LAN stopped");}socket=accepted;}}
    final Socket c=socket;java.util.concurrent.ScheduledFuture<?> watchdog=Link.watchdog.schedule(()->{try{c.close();}catch(IOException ignored){}},12,java.util.concurrent.TimeUnit.SECONDS);
    JSONObject result;try{result=Link.frame(p,json,new DataInputStream(c.getInputStream()),new DataOutputStream(c.getOutputStream()));}finally{watchdog.cancel(false);}
    if(result==null)throw new IOException("LAN authentication");
    synchronized(guard){if(endpoint!=current||!allowed(p))throw new IOException("LAN stopped");lastHost=c.getInetAddress().getHostAddress();lastOK=SystemClock.elapsedRealtime();}return result;
-  }catch(Exception ex){Socket c=socket;socket=null;if(c!=null)try{c.close();}catch(IOException ignored){}lastOK=0;throw ex;}
+  }catch(Exception ex){networkChanged();Socket c=socket;socket=null;if(c!=null)try{c.close();}catch(IOException ignored){}lastOK=0;throw ex;}
  }
 }

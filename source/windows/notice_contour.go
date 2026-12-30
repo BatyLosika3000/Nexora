@@ -5,7 +5,7 @@ import "math"
 // A top-attached surface: concave shoulders meet the screen edge at a
 // horizontal tangent, then the sides flow into convex lower corners.
 // Geometry and hit testing use the same logical coordinates.
-type noticeContour struct{ w, h, flare, r, neck float64 }
+type noticeContour struct{ w, h, flare, r, neck, top float64 }
 
 func newNoticeContour(w, h float64) noticeContour {
 	w, h = max(0, w), max(0, h)
@@ -26,6 +26,10 @@ func (c noticeContour) halfWidth(y float64) float64 {
 	if c.neck > 0 {
 		half -= max(0, half-12) * c.neck * (1 - smoothStep((y/c.h-.12)/.40))
 	}
+	if y < c.top {
+		dy := c.top - y
+		return max(0, half-c.top+math.Sqrt(max(0, c.top*c.top-dy*dy)))
+	}
 	if c.flare > 0 && y < c.flare {
 		dy := c.flare - y
 		return half + c.flare - math.Sqrt(max(0, c.flare*c.flare-dy*dy))
@@ -44,52 +48,64 @@ func (c noticeContour) hit(dx, y, padding float64) bool {
 	return math.Abs(dx) <= c.halfWidth(q)+padding
 }
 
-// Analytic horizontal pixel coverage with four vertical subpixel samples.
+// Analytic horizontal pixel coverage with 16 vertical subpixel samples.
 // Result is premultiplied and identical at fractional DPI scales.
 func (b edgeBuffer) attached(mid float64, c noticeContour, color uint32, opacity float64) {
 	b.attachedMaterial(mid, c, color, opacity, 0, 0)
 }
 func (b edgeBuffer) attachedMaterial(mid float64, c noticeContour, color uint32, opacity, rim, tint float64) {
+	b.paintDock(mid, c, color, opacity, rim, tint, panelAppearance{})
+}
+func (b edgeBuffer) paintDock(mid float64, c noticeContour, color uint32, opacity, rim, tint float64, a panelAppearance) {
 	if c.h <= 0 || c.w <= 0 || opacity <= 0 {
 		return
 	}
 	s := b.scale
-	half := c.w/2 + c.flare
+	const samples = 16
+	center := mid * s
 	for y := 0; y < min(b.h, int(math.Ceil(c.h*s))); y++ {
-		var lo, hi [4]float64
-		rowColor := materialRow(color, tint, (float64(y)+.5)/max(1., c.h*s))
-		// Fade the glass edge into the screen, never draw a horizontal top rim.
-		rimStrength := rim * smoothStep(float64(y)/max(1, 8*s))
-		rimColor := edgeTint(rowColor, 0xffffff, rimStrength)
-		bottomDistance := c.h*s - float64(y) - .5
-		for k := range lo {
-			yy := (float64(y) + (float64(k)+.5)/4) / s
-			if yy >= c.h {
-				lo[k], hi[k] = 0, 0
-				continue
-			}
-			hw := c.halfWidth(yy)
-			lo[k] = (mid - hw) * s
-			hi[k] = (mid + hw) * s
+		coverage := min(1., c.h*s-float64(y))
+		cy := (float64(y) + coverage*.5) / s
+		row := a.lightRow(materialRow(color, tint, cy/c.h), cy/c.h)
+		strength := rim * smoothStep(cy/8)
+		if c.top > 0 {
+			strength = rim
 		}
-		// Interior columns have full coverage at all four samples.
-		// Avoid repeating four overlap calculations per opaque pixel.
-		innerL, innerR := int(math.Ceil(max(lo[0], lo[1], lo[2], lo[3]))), int(math.Floor(min(hi[0], hi[1], hi[2], hi[3])))
-		for x := max(0, int(math.Floor((mid-half)*s))); x < min(b.w, int(math.Ceil((mid+half)*s))); x++ {
-			if x >= innerL && x < innerR {
-				col := rowColor
-				if rimStrength > 0 {
-					dist := min(bottomDistance, min(float64(x-innerL)+.5, float64(innerR-x)-.5))
-					col = edgeTint(rowColor, 0xffffff, rimStrength*max(0, 1-dist/max(1., 2*s)))
+		var widths [samples]float64
+		inner, outer := math.Inf(1), 0.
+		for k := range widths {
+			hw := c.halfWidth((float64(y)+coverage*(float64(k)+.5)/samples)/s) * s
+			widths[k] = hw
+			inner = min(inner, hw)
+			outer = max(outer, hw)
+		}
+		side := c.halfWidth(cy)
+		for x := max(0, int(math.Floor(center-outer))); x < min(b.w, int(math.Ceil(center+outer))); x++ {
+			dx := math.Abs(float64(x) + .5 - center)
+			a := coverage
+			if dx+.5 > inner {
+				sum := 0.
+				for _, hw := range widths {
+					sum += max(0, min(dx+.5, hw)-max(dx-.5, -hw))
 				}
-				b.blend(y*b.w+x, col, opacity)
-				continue
+				a *= sum / samples
 			}
-			a := 0.
-			for k := range lo {
-				a += max(0, min(float64(x+1), hi[k])-max(float64(x), lo[k]))
+			col := row
+			// Measure the highlight from the actual circular arcs, not integer scanline bounds.
+			if strength > 0 && (c.top > 0 && cy < c.top || c.h-cy < 2 || side-dx/s < 3 || cy > c.h-c.r && dx/s > c.w/2-c.r) {
+				d := min(c.h-cy, side-dx/s)
+				if c.neck == 0 {
+					if cy < c.top {
+						d = min(d, c.top-math.Hypot(max(0, dx/s-c.w/2+c.top), cy-c.top))
+					} else if cy < c.flare {
+						d = min(c.h-cy, math.Hypot(c.w/2+c.flare-dx/s, c.flare-cy)-c.flare)
+					} else if cy > c.h-c.r && dx/s > c.w/2-c.r {
+						d = c.r - math.Hypot(dx/s-c.w/2+c.r, cy-c.h+c.r)
+					}
+				}
+				col = edgeTint(row, 0xffffff, strength*(1-smoothStep(max(0, d)/1.4)))
 			}
-			b.blend(y*b.w+x, rimColor, opacity*a/4)
+			b.blend(y*b.w+x, col, opacity*a)
 		}
 	}
 }

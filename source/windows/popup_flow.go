@@ -36,10 +36,12 @@ type popupBand struct{ left, top, right, bottom int32 }
 func popupInterior(c noticeContour, width, height int32, scale float64) []popupBand {
 	var bands []popupBand
 	mid := float64(width) / 2
-	for y := int32(math.Ceil(7 * scale)); y < min(height, int32(math.Floor(c.h*scale))); y++ {
-		hw := min(c.halfWidth(float64(y)/scale), c.halfWidth(min(c.h-1e-8, float64(y+1)/scale))) * scale
-		left := max(0, int32(math.Ceil(mid-hw+1)))
-		right := min(width, int32(math.Floor(mid+hw-1)))
+	// Keep the full highlight inside the antialiased layer, even at high DPI.
+	inset := 1.5 * scale
+	for y := int32(math.Ceil(7 * scale)); y < min(height, int32(math.Floor(c.h*scale-inset))); y++ {
+		hw := min(c.halfWidth(max(0, float64(y)-inset)/scale), c.halfWidth(min(c.h-1e-8, (float64(y+1)+inset)/scale))) * scale
+		left := max(0, int32(math.Ceil(mid-hw+inset)))
+		right := min(width, int32(math.Floor(mid+hw-inset)))
 		if right <= left {
 			continue
 		}

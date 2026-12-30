@@ -64,7 +64,7 @@ final class ClipboardBridge {
   DropInbox.worker.execute(()->{
    boolean ok=false;
    for(int i=0;i<2&&!ok&&DropInbox.paired(a,pair);i++)try{
-    JSONObject r=Link.exchange(pair.split("[|]"),new JSONObject().put("ClipboardID",id).put("ClipboardText",v).toString().getBytes("UTF-8"));
+    JSONObject r=Link.exchange(pair.split("[|]"),new JSONObject().put("ClipboardID",id).put("ClipboardText",v));
     ok=r!=null&&id.equals(r.optString("ID"))&&"ok".equals(r.optString("Status"));
    }catch(Exception ignored){}
    final boolean success=ok;

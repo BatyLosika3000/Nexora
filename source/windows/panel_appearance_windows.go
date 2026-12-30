@@ -7,11 +7,10 @@ import (
 	. "github.com/lxn/walk/declarative"
 	"github.com/lxn/win"
 	"golang.org/x/sys/windows"
-	"image"
-	"image/color"
 	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 	"unsafe"
@@ -45,7 +44,8 @@ func panelWork(cursor win.POINT) win.RECT {
 
 var panelMonitorDPI = windows.NewLazySystemDLL("shcore.dll").NewProc("GetDpiForMonitor")
 
-func panelEffectiveDPI(dpi int, r win.RECT) int {
+func panelEffectiveDPI(dpi int, r win.RECT) int { return panelDPIFor(dpi, r, 3) }
+func panelDPIFor(dpi int, r win.RECT, mode int) int {
 	// Resolve the target display, even before a window is moved onto it.
 	if r.Right > r.Left && r.Bottom > r.Top {
 		mon, _, _ := dropUser.NewProc("MonitorFromRect").Call(uintptr(unsafe.Pointer(&r)), 2)
@@ -56,110 +56,15 @@ func panelEffectiveDPI(dpi int, r win.RECT) int {
 			}
 		}
 	}
-	return appearance.scaledDPI(max(96, dpi), int(r.Right-r.Left))
+	return appearance.forMode(mode).scaledDPI(max(96, dpi), int(r.Right-r.Left))
 }
-func panelMid(r win.RECT, dpi int) int32 {
-	reserve := float64(panelReserveWidth) * float64(panelEffectiveDPI(dpi, r)) / 96
+func panelMid(r win.RECT, dpi int) int32 { return panelMidFor(r, dpi, 3) }
+func panelMidFor(r win.RECT, dpi, mode int) int32 {
+	reserve := float64(panelReserveWidth) * float64(panelDPIFor(dpi, r, mode)) / 96
 	return appearance.center(r.Left, r.Right, int32(math.Ceil(reserve)))
 }
 func panelPath() string {
 	return filepath.Join(os.Getenv("LOCALAPPDATA"), "Nexora", "panel-appearance.json")
-}
-
-// Render the same antialiased contour and palette used by the real panel
-// into an illustrative desktop scene; no real phone data in preview.
-func panelPreview(a panelAppearance, w, h, mode int) image.Image {
-	w = max(1, w)
-	h = max(1, h)
-	bg := image.NewRGBA(image.Rect(0, 0, w, h))
-	for y := 0; y < h; y++ {
-		for x := 0; x < w; x++ {
-			v := edgeTint(0x171b2d, 0x656382, float64(x+y)/float64(w+h))
-			bg.SetRGBA(x, y, color.RGBA{uint8(v >> 16), uint8(v >> 8), uint8(v), 255})
-		}
-	}
-	scale := float64(a.Scale) / 100 * .70
-	cw, ch := 398., 78.
-	switch mode {
-	case 0:
-		cw, ch = 36, 7
-	case 2:
-		cw, ch = float64(popupWidth), 140
-	case 3:
-		cw, ch = 420, 86
-	case 4:
-		cw, ch = 164, 58
-	case 5:
-		cw, ch = 416, 164
-	}
-	scale = min(scale, float64(w)/panelReserveWidth)
-	b := edgeBuffer{make([]uint32, w*h), w, h, scale}
-	reserve := panelReserveWidth * scale
-	mid := float64(a.center(0, int32(w), int32(reserve))) / scale
-	c := a.contour(cw, ch)
-	if mode != 0 {
-		a.paintSurface(b, mid, c, a.Background, 1, true)
-	}
-	b.capsule(mid, 3, 26, 3.5, islandGreen, 1)
-	switch mode {
-	case 0:
-		// A thin connection mark only.
-	case 4, 5:
-		if mode == 5 {
-			b.box(mid-140, 49, 58, 58, 12, a.button(), 1)
-			b.box(mid+18, 33, 180, 8, 4, a.Text, 1)
-			b.box(mid+1, 51, 146, 5, 2.5, a.muted(), 1)
-			b.box(mid+8, 87, 280, 5, 2.5, a.raised(), 1)
-			b.box(mid-74, 87, 115, 5, 2.5, a.Accent, 1)
-			for i, k := range []string{"prev", "pause", "next"} {
-				playerGlyph(b, k, mid-106+56*float64(i-1), 132, a.Text, 1)
-			}
-		} else {
-			for i, k := range []string{"prev", "pause", "next"} {
-				playerGlyph(b, k, mid+48*float64(i-1), 32, a.Text, 1)
-			}
-		}
-	case 2:
-		left := mid - cw/2
-		b.box(left+76, 23, 110, 7, 3.5, a.Text, 1)
-		b.box(mid+cw/2-66, 23, 88, 24, 12, a.button(), 1)
-		for i := 0; i < 2; i++ {
-			y := 52. + float64(i)*45
-			b.box(mid, y, cw-30, 39, 12, a.raised(), 1)
-			b.box(left+39, y, 24, 24, 8, a.Accent, 1)
-			b.box(left+110, y-5, 95, 6, 3, a.Text, 1)
-			b.box(left+126, y+7, 127, 4, 2, a.muted(), 1)
-			b.box(mid+cw/2-38, y, 26, 26, 9, a.button(), 1)
-		}
-	case 3:
-		b.box(mid-174, 40, 36, 36, 11, a.button(), 1)
-		b.box(mid-174, 40, 12, 16, 4, a.Accent, 1)
-		b.box(mid-45, 24, 156, 6, 3, a.Text, 1)
-		b.box(mid+111, 24, 28, 6, 3, a.Text, 1)
-		b.box(mid-4, 49, 275, 9, 4.5, a.button(), 1)
-		b.box(mid-4-275*.14, 49, 275*.72, 9, 4.5, a.Accent, 1)
-		b.box(mid+178, 40, 30, 30, 11, a.button(), 1)
-	default:
-		b.box(mid-164, 40, 34, 34, 11, a.button(), 1)
-		b.box(mid-164, 40, 12, 12, 6, a.Accent, 1)
-		b.box(mid-49, 31, 154, 6, 3, a.Text, 1)
-		b.box(mid-22, 48, 208, 5, 2.5, a.muted(), 1)
-		b.box(mid+148, 40, 65, 28, 14, a.button(), 1)
-		b.box(mid+148, 40, 34, 5, 2.5, a.Accent, 1)
-	}
-	dy := a.Offset / 2
-	for y := 0; y < h-dy; y++ {
-		for x := 0; x < w; x++ {
-			p := b.pix[y*w+x]
-			alpha := float64(p>>24) / 255 * float64(a.Opacity) / 100
-			base := bg.RGBAAt(x, y+dy)
-			mix := func(v uint32, old uint8) uint8 {
-				return uint8(min(255, float64(v)*float64(a.Opacity)/100+float64(old)*(1-alpha)+.5))
-			}
-			bg.SetRGBA(x, y+dy, color.RGBA{mix(p>>16&255, base.R), mix(p>>8&255, base.G), mix(p&255, base.B), 255})
-		}
-	}
-	return bg
 }
 
 func appearanceDialog(owner *walk.MainWindow, apply func(panelAppearance, bool)) {
@@ -197,9 +102,10 @@ func appearanceDialog(owner *walk.MainWindow, apply func(panelAppearance, bool))
 		}
 	}
 	var customColors [16]win.COLORREF
-	var scale *walk.Slider
-	var scaleValue *walk.Label
-	var opacity, pos, offset, corners, speed *walk.NumberEdit
+	var scale, opacity, pos, offset, corners, speed *walk.Slider
+	var invalid [6]bool
+	var valueEdits [6]*walk.LineEdit
+	var syncing bool
 	var bg, accent, ink *walk.LineEdit
 
 	var status *walk.Label
@@ -208,7 +114,7 @@ func appearanceDialog(owner *walk.MainWindow, apply func(panelAppearance, bool))
 		if scale == nil || opacity == nil || pos == nil || offset == nil || corners == nil || speed == nil || bg == nil || accent == nil || ink == nil || monitor == nil {
 			return a, false
 		}
-		v := panelAppearance{Scale: scale.Value(), Opacity: int(opacity.Value()), Position: int(pos.Value()), Offset: int(offset.Value()), Corners: int(corners.Value()), Speed: int(speed.Value()), Primary: monitor.CurrentIndex() == 1, Theme: a.Theme}
+		v := panelAppearance{dockStyle: a.dockStyle, Floating: a.Floating, Scale: scale.Value(), Opacity: int(opacity.Value()), Position: int(pos.Value()), Offset: int(offset.Value()), Corners: int(corners.Value()), Speed: int(speed.Value()), Primary: monitor.CurrentIndex() == 1, Theme: a.Theme}
 		idx := monitor.CurrentIndex()
 		if idx >= 2 && idx-2 < len(monitors) {
 			v.Monitor = monitors[idx-2].id
@@ -225,6 +131,11 @@ func appearanceDialog(owner *walk.MainWindow, apply func(panelAppearance, bool))
 		if v.Text, err = parsePanelColor(ink.Text()); err != nil {
 			return a, false
 		}
+		for _, bad := range invalid {
+			if bad {
+				return v, false
+			}
+		}
 		return v.normalized(), true
 	}
 	change := func() {
@@ -235,14 +146,11 @@ func appearanceDialog(owner *walk.MainWindow, apply func(panelAppearance, bool))
 				apply(v, true)
 			}
 		}
-		if scaleValue != nil {
-			scaleValue.SetText(fmt.Sprintf("%d %%", a.Scale))
-		}
 		if status != nil {
 			if ok {
 				status.SetText(localText("Положение: 0 — слева, 50 — центр, 100 — справа"))
 			} else {
-				status.SetText(localText("Введите три цвета в формате #RRGGBB"))
+				status.SetText(localText("Проверь значения ползунков и цвета #RRGGBB"))
 			}
 		}
 		if save != nil {
@@ -252,8 +160,32 @@ func appearanceDialog(owner *walk.MainWindow, apply func(panelAppearance, bool))
 			pv.Invalidate()
 		}
 	}
-	num := func(dst **walk.NumberEdit, v, lo, hi int, suffix string) NumberEdit {
-		return NumberEdit{AssignTo: dst, Value: float64(v), MinValue: float64(lo), MaxValue: float64(hi), Increment: 5, SpinButtonsVisible: true, Suffix: suffix, MinSize: Size{Width: 110}, OnValueChanged: change}
+	number := func(i int, dst **walk.Slider, v, low, high int, unit string) Composite {
+		update := func() {
+			if syncing || *dst == nil || valueEdits[i] == nil {
+				return
+			}
+			syncing = true
+			invalid[i] = false
+			valueEdits[i].SetText(strconv.Itoa((*dst).Value()))
+			syncing = false
+			change()
+		}
+		edit := func() {
+			if syncing || *dst == nil || valueEdits[i] == nil {
+				return
+			}
+			val, err := strconv.Atoi(strings.TrimSpace(valueEdits[i].Text()))
+			invalid[i] = err != nil || val < low || val > high
+			if !invalid[i] {
+				syncing = true
+				(*dst).SetValue(val)
+				syncing = false
+			}
+			change()
+		}
+		return row(Slider{AssignTo: dst, MinValue: low, MaxValue: high, Value: v, LineSize: 1, PageSize: 5, Tracking: true, MinSize: Size{Width: 126, Height: 25}, StretchFactor: 5, OnValueChanged: update},
+			desktopEdit(LineEdit{AssignTo: &valueEdits[i], Text: strconv.Itoa(v), MaxLength: 3, OnTextChanged: edit, ToolTipText: fmt.Sprintf("%d – %d", low, high)}, 66), Label{Text: unit, TextColor: mdColor(mdMuted), MinSize: Size{Width: 20}})
 	}
 	field := func(dst **walk.LineEdit, v uint32) Composite {
 		pick := func() {
@@ -272,7 +204,7 @@ func appearanceDialog(owner *walk.MainWindow, apply func(panelAppearance, bool))
 				change()
 			}
 		}
-		return Composite{Layout: HBox{MarginsZero: true, Spacing: 4}, Children: []Widget{LineEdit{AssignTo: dst, Text: panelHex(v), MaxLength: 7, MinSize: Size{Width: 90}, OnTextChanged: change}, PushButton{Text: localText("Цвет…"), MinSize: Size{Width: 68}, OnClicked: pick}}}
+		return Composite{Layout: HBox{MarginsZero: true, Spacing: 4}, Children: []Widget{desktopEdit(LineEdit{AssignTo: dst, Text: panelHex(v), MaxLength: 7, OnTextChanged: change}, 0), PushButton{Text: localText("Цвет…"), MinSize: Size{Width: 92, Height: 30}, MaxSize: Size{Width: 100}, OnClicked: pick}}}
 	}
 	label := func(t string) Label { return Label{Text: t, TextColor: mdColor(mdText)} }
 	restore := func(v panelAppearance) {
@@ -287,11 +219,11 @@ func appearanceDialog(owner *walk.MainWindow, apply func(panelAppearance, bool))
 			}
 		}
 		scale.SetValue(v.Scale)
-		opacity.SetValue(float64(v.Opacity))
-		pos.SetValue(float64(v.Position))
-		offset.SetValue(float64(v.Offset))
-		corners.SetValue(float64(v.Corners))
-		speed.SetValue(float64(v.Speed))
+		opacity.SetValue(v.Opacity)
+		pos.SetValue(v.Position)
+		offset.SetValue(v.Offset)
+		corners.SetValue(v.Corners)
+		speed.SetValue(v.Speed)
 		bg.SetText(panelHex(v.Background))
 		accent.SetText(panelHex(v.Accent))
 		ink.SetText(panelHex(v.Text))
@@ -308,9 +240,9 @@ func appearanceDialog(owner *walk.MainWindow, apply func(panelAppearance, bool))
 		restoring = false
 		change()
 	}
-	form := Dialog{AssignTo: &dlg, Title: localText("Внешний вид верхней панели"), Size: Size{Width: 580, Height: 710}, Background: SolidColorBrush{Color: mdColor(mdSurface)}, Layout: VBox{Margins: Margins{Left: 16, Top: 14, Right: 16, Bottom: 14}, Spacing: 8}, Children: []Widget{
+	form := Dialog{AssignTo: &dlg, Title: localText("Внешний вид верхней панели"), Size: Size{Width: 640, Height: 684}, Background: SolidColorBrush{Color: mdColor(mdBase)}, Layout: VBox{Margins: Margins{Left: 16, Top: 14, Right: 16, Bottom: 14}, Spacing: 8}, Children: []Widget{
 		Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{Label{Text: localText("Предпросмотр"), TextColor: mdColor(mdText)}, HSpacer{}, ComboBox{AssignTo: &mode, Model: []string{localText("Ожидание"), localText("Уведомление"), localText("Центр уведомлений"), localText("Передача"), localText("Мини-плеер"), localText("Плеер")}, CurrentIndex: 1, MinSize: Size{Width: 185}, OnCurrentIndexChanged: change}}},
-		CustomWidget{AssignTo: &pv, MinSize: Size{Width: 510, Height: 170}, MaxSize: Size{Height: 170}, PaintMode: PaintBuffered, InvalidatesOnResize: true, Paint: func(c *walk.Canvas, r walk.Rectangle) error {
+		CustomWidget{AssignTo: &pv, MinSize: Size{Width: 510, Height: 118}, MaxSize: Size{Height: 118}, PaintMode: PaintBuffered, InvalidatesOnResize: true, Paint: func(c *walk.Canvas, r walk.Rectangle) error {
 			if pv == nil {
 				return nil
 			}
@@ -327,16 +259,13 @@ func appearanceDialog(owner *walk.MainWindow, apply func(panelAppearance, bool))
 			defer bmp.Dispose()
 			return c.DrawImageStretched(bmp, size)
 		}},
-		Composite{Layout: Grid{Columns: 2, Spacing: 6}, Children: []Widget{
-			label(localText("Размер всей панели")), Composite{Layout: HBox{MarginsZero: true, Spacing: 6}, Children: []Widget{
-				Slider{AssignTo: &scale, MinValue: 80, MaxValue: 140, Value: a.Scale, LineSize: 1, PageSize: 5, Tracking: true, MinSize: Size{Width: 150}, OnValueChanged: change},
-				Label{AssignTo: &scaleValue, Text: fmt.Sprintf("%d %%", a.Scale), TextColor: mdColor(mdText), MinSize: Size{Width: 52}},
-			}},
-			label(localText("Непрозрачность панели")), num(&opacity, a.Opacity, 45, 100, " %"),
-			label(localText("Горизонтальное положение")), num(&pos, a.Position, 0, 100, " %"),
-			label(localText("Отступ сверху")), num(&offset, a.Offset, 0, 32, " px"),
-			label(localText("Скругления и обтекание")), num(&corners, a.Corners, 0, 100, " %"),
-			label(localText("Скорость переходов")), num(&speed, a.Speed, 50, 200, " %"),
+		Composite{Name: "md-page", Background: SolidColorBrush{Color: mdColor(mdSurface)}, Layout: Grid{Columns: 2, Margins: Margins{Left: 16, Right: 16, Top: 14, Bottom: 14}, Spacing: 5}, Children: []Widget{
+			label(localText("Размер всей панели")), number(0, &scale, a.Scale, 50, 140, "%"),
+			label(localText("Непрозрачность панели")), number(1, &opacity, a.Opacity, 45, 100, "%"),
+			label(localText("Горизонтальное положение")), number(2, &pos, a.Position, 0, 100, "%"),
+			label(localText("Отступ сверху")), number(3, &offset, a.Offset, 0, 32, "px"),
+			label(localText("Скругления и обтекание")), number(4, &corners, a.Corners, 0, 100, "%"),
+			label(localText("Скорость переходов")), number(5, &speed, a.Speed, 50, 200, "%"),
 			label(localText("Цвет фона")), field(&bg, a.Background),
 			label(localText("Акцент и кнопки")), field(&accent, a.Accent),
 			label(localText("Основной текст")), field(&ink, a.Text),
@@ -359,9 +288,9 @@ func appearanceDialog(owner *walk.MainWindow, apply func(panelAppearance, bool))
 
 		Label{AssignTo: &status, TextColor: mdColor(mdMuted), Text: localText("Положение: 0 — слева, 50 — центр, 100 — справа")},
 		Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
-			PushButton{Text: localText("Сбросить"), OnClicked: func() { restore(applyPreset(defaultPanelAppearance(), "Smoke")) }}, HSpacer{},
-			PushButton{Text: localText("Отмена"), OnClicked: func() { dlg.Cancel() }},
-			PushButton{AssignTo: &save, Name: "primary", Text: localText("Сохранить"), OnClicked: func() {
+			PushButton{MinSize: Size{Width: 100, Height: 32}, Text: localText("Сбросить"), OnClicked: func() { restore(orbitDefault()) }}, HSpacer{},
+			PushButton{MinSize: Size{Width: 98, Height: 32}, Text: localText("Отмена"), OnClicked: func() { dlg.Cancel() }},
+			PushButton{MinSize: Size{Width: 116, Height: 32}, AssignTo: &save, Name: "primary", Text: localText("Сохранить"), OnClicked: func() {
 				v, ok := read()
 				if !ok {
 					return
@@ -428,7 +357,7 @@ var panelConnection = panelConnectionState{to: 0x9ca5b8, from: 0x9ca5b8}
 func panelLinkVisible() bool { return panelConnection.enabled && panelConnection.online }
 func panelConnectionMark(b edgeBuffer, mid, h float64, now time.Time, reduce bool, alpha float64) {
 	if panelLinkVisible() && h >= 2 {
-		b.capsule(mid, min(3.5, h/2), 26, min(3.5, h), islandGreen, alpha)
+		appearance.mark(b, mid, h, alpha)
 	}
 }
 
@@ -453,11 +382,27 @@ func loadDesktopAppearance() panelAppearance {
 	data, err := os.ReadFile(path)
 	legacy := os.IsNotExist(err) || (err == nil && json.Unmarshal(data, &saved) == nil && saved.Theme == "")
 	if legacy {
-		a = upgradePanelAppearance(a, true)
+		if os.IsNotExist(err) {
+			a = orbitDefault()
+		} else {
+			a = upgradePanelAppearance(a, true)
+		}
 		_ = writePanelAppearance(path, a)
 	}
 	if a.Theme == "Adaptive" {
 		a = systemAdaptive(a)
 	}
 	return a
+}
+
+// Give all edit controls a fully painted parent, including read-only fields.
+func desktopEdit(edit LineEdit, width int) Composite {
+	field := SolidColorBrush{Color: mdColor(mdField)}
+	edit.Background = field
+	edit.TextColor = mdColor(mdText)
+	edit.MinSize = Size{Width: 42}
+	if width == 0 {
+		edit.MinSize.Width = 86
+	}
+	return Composite{Name: "md-field", Background: field, MinSize: Size{Width: width}, MaxSize: Size{Width: width}, Layout: VBox{Margins: Margins{Left: 6, Right: 6, Top: 5, Bottom: 5}, SpacingZero: true}, Children: []Widget{edit}}
 }

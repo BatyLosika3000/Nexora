@@ -16,7 +16,7 @@ public class Relay extends NotificationListenerService {
   long end=SystemClock.elapsedRealtime()+300000;
  }
  static final ConcurrentHashMap<String,Target> actions=new ConcurrentHashMap<>();
- static final ScheduledExecutorService worker=Executors.newSingleThreadScheduledExecutor();
+ static final ScheduledExecutorService worker=Link.scheduler();
  static final java.util.concurrent.atomic.AtomicBoolean polling=new java.util.concurrent.atomic.AtomicBoolean();
  static final ConcurrentHashMap<String,String> invalid=new ConcurrentHashMap<>();
  static volatile boolean connected;
@@ -32,7 +32,7 @@ public class Relay extends NotificationListenerService {
  };}
  static synchronized long keepDeliveryAwake(Context c,boolean reply){
   if(releaseDelivery!=null)deliveryTimer.removeCallbacks(releaseDelivery);
-  if(reply)replyGrace=SystemClock.elapsedRealtime()+15000;
+  if(reply)replyGrace=SystemClock.elapsedRealtime()+(eventHints&&SystemClock.elapsedRealtime()<hintsUntil?2000:15000);
   try{
    if(deliveryWake==null){
     deliveryWake=c.getApplicationContext().getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"PhoneBridge:Delivery");
@@ -57,8 +57,9 @@ public class Relay extends NotificationListenerService {
   pendingReply="1".equals(pending);
   if(pending.isEmpty()){hintsUntil=0;if(!actions.isEmpty()||!invalid.isEmpty())schedulePoll(context,RadioTiming.EVENT_IDLE_MS);return;}
   hintsUntil=SystemClock.elapsedRealtime()+(eventRadio?RadioTiming.EVENT_LEASE_MS:6000);
-  if("1".equals(pending)||!invalid.isEmpty()||!eventRadio&&!actions.isEmpty())startPoll(context);
-  else if(eventRadio)cancelFallback();
+  if(pendingReply||!invalid.isEmpty())startPoll(context);
+  else if(!eventRadio&&!actions.isEmpty())schedulePoll(context,6100);
+  else cancelFallback();
  }
  static long requestedRebind=-30000;
  static volatile String recoveryStatus="";
@@ -78,8 +79,8 @@ public class Relay extends NotificationListenerService {
  }
  static void clearActions(){for(Map.Entry<String,Target> e:actions.entrySet())markInvalid(e.getKey(),e.getValue());}
  static void invalidate(String key){for(Map.Entry<String,Target> e:actions.entrySet())if(e.getValue().key.equals(key))markInvalid(e.getKey(),e.getValue());}
- @Override public void onListenerConnected(){super.onListenerConnected();synchronized(Relay.class){connected=true;recoveryStatus="";}MediaBridge.connect(this);Log.i("PhoneBridgeRelay","Listener connected");}
- @Override public void onNotificationRemoved(StatusBarNotification sb){if(MediaBridge.isMedia(sb.getNotification())){MediaBridge.changed();return;}invalidate(sb.getKey());if(!invalid.isEmpty())startPoll(getApplicationContext());}
+ @Override public void onListenerConnected(){super.onListenerConnected();synchronized(Relay.class){connected=true;recoveryStatus="";}MediaBridge.connect(this);try{DismissSync.reconcile(getActiveNotifications());}catch(RuntimeException ignored){}Log.i("PhoneBridgeRelay","Listener connected");}
+ @Override public void onNotificationRemoved(StatusBarNotification sb){if(MediaBridge.isMedia(sb.getNotification())){MediaBridge.changed();return;}DismissSync.removed(sb.getKey());invalidate(sb.getKey());if(!invalid.isEmpty())startPoll(getApplicationContext());}
  @Override public void onListenerDisconnected(){connected=false;MediaBridge.disconnect();clearActions();Context c=getApplicationContext();startPoll(c);new Handler(Looper.getMainLooper()).postDelayed(()->ensureConnected(c),2000);Log.i("PhoneBridgeRelay","Listener disconnected");}
  @Override public void onDestroy(){connected=false;clearActions();super.onDestroy();}
  static void replyState(String message){replyStatus=message;Log.i("PhoneBridgeReply",message);}
@@ -134,7 +135,7 @@ public class Relay extends NotificationListenerService {
    if(ids.length()==0&&revoked.isEmpty())return;
    if(revoked.isEmpty()&&!pendingReply&&SystemClock.elapsedRealtime()<hintsUntil)return;
    String[] parts=pair.split("[|]");
-   JSONObject response=Link.exchange(parts,new JSONObject().put("IDs",ids).put("InvalidIDs",stale).toString().getBytes("UTF-8"));
+   JSONObject response=Link.exchange(parts,new JSONObject().put("IDs",ids).put("InvalidIDs",stale));
    for(String id:revoked)invalid.remove(id,pair);
    pollFailures=0;
    pendingReply=false;
@@ -166,7 +167,7 @@ public class Relay extends NotificationListenerService {
    String result="timeout";
    try{result=task.get(5,TimeUnit.SECONDS);}catch(Exception e){task.cancel(false);}
    replyState("Результат Android: "+result);
-   Link.exchange(parts,new JSONObject().put("Ack",id).put("Result",result).toString().getBytes("UTF-8"));
+   Link.exchange(parts,new JSONObject().put("Ack",id).put("Result",result));
   }catch(Exception e){delay=RadioTiming.backoff(pollFailures++);Log.w("PhoneBridgeReply","Poll failed: "+e.getClass().getSimpleName());}
   finally{
    polling.set(false);
@@ -197,7 +198,7 @@ public class Relay extends NotificationListenerService {
  if(title.isEmpty()&&body.isEmpty())return;
  String app=pkg;
  try{app=getPackageManager().getApplicationLabel(getPackageManager().getApplicationInfo(pkg,0)).toString();}catch(Exception ignored){}
- String source=UUID.nameUUIDFromBytes((Personal.id+"\n"+sb.getKey()).getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
+ String source=DismissSync.source(sb.getKey());
  send(this,pkg,app,title,body,find(sb),source,incoming?"call":"");
  }
  static boolean incomingCall(Notification n){
@@ -233,6 +234,7 @@ public class Relay extends NotificationListenerService {
  if(pair.isEmpty()){prefs.edit().putString("status","Сначала отсканируй QR").apply();return;}
  long now=System.currentTimeMillis();
  String id=UUID.randomUUID().toString();
+ DismissSync.posted(pair,id,source);
  if(target!=null)actions.put(id,target);
  Context application=context.getApplicationContext();
  long delivery=keepDeliveryAwake(application,target!=null);
@@ -242,10 +244,10 @@ public class Relay extends NotificationListenerService {
  String[] parts=pair.split("[|]");
  String icon=appIcon(application,pkg);
  for(int i=0;i<3;i++){
- if(!pair.equals(PairStore.get())||(!pkg.isEmpty()&&!prefs.getBoolean("allow:"+pkg,false))||System.currentTimeMillis()-now>60000)return;
+ if(!pair.equals(PairStore.get())||(!source.isEmpty()&&!DismissSync.live(pair,id))||(!pkg.isEmpty()&&!prefs.getBoolean("allow:"+pkg,false))||System.currentTimeMillis()-now>60000)return;
  try{
  JSONObject obj=new JSONObject().put("ID",id).put("Time",now).put("App",trim(app,96)).put("Title",title).put("Body",body).put("Source",source).put("Kind",kind).put("Icon",icon).put("Reply",actions.containsKey(id));
- Link.exchange(parts,obj.toString().getBytes("UTF-8"));
+ Link.exchange(parts,obj);
  if(pair.equals(PairStore.get()))prefs.edit().putString("status", (PairStore.lan()?"Доставлено по локальной сети · ":"Доставлено по Bluetooth · ")+android.text.format.DateFormat.format("HH:mm:ss",now)).apply();
  return;
  }catch(Exception e){

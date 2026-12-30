@@ -63,6 +63,15 @@ func validLink(v string) bool {
 }
 func (s *Server) dropHeartbeat(b Beacon) map[string]string {
 	out := s.radio.heartbeat(b)
+	if b.LAN && b.LanTicket != "" {
+		// A slow heartbeat is negotiated only after Android has actually
+		// received a test datagram through this network's firewall.
+		if b.LanProbe {
+			s.notifyLAN()
+		} else if _, ok := takeLANHint(&b); ok {
+			out["LanEvents"] = "1"
+		}
+	}
 	if s.wakeReady && b.WakeLinked && s.wakeAllowed(b.Session) {
 		out["WakeReady"] = "1"
 		if b.EventRadio {
@@ -225,6 +234,7 @@ func (s *Server) finishDrop(j *dropJob) {
 	defer s.mu.Unlock()
 	if s.drop == j {
 		s.drop = nil
+		s.ring()
 	}
 }
 func waitDrop(ctx context.Context, j *dropJob) error {
@@ -569,12 +579,12 @@ func (s *Server) sendRoutedFile(parent context.Context, path, ips, routes string
 			tr.log(localText("Токен принят · ") + channel)
 
 			startedTLS := time.Now()
-			written, copyErr := io.Copy(&progressWriter{channel: channel, w: c, total: n, report: report, started: startedTLS, pulse: func() {
+			written, copyErr := io.CopyBuffer(&progressWriter{channel: channel, w: c, total: n, report: report, started: startedTLS, pulse: func() {
 				select {
 				case activity <- struct{}{}:
 				default:
 				}
-			}}, io.NewSectionReader(f, 0, n))
+			}}, io.NewSectionReader(f, 0, n), make([]byte, 128<<10))
 			if copyErr == nil && written != n {
 				copyErr = io.ErrUnexpectedEOF
 			}
@@ -793,11 +803,14 @@ func (s *Server) sendRoutedFile(parent context.Context, path, ips, routes string
 					}
 				}
 				triedExtra = true
-				var sub context.Context
-				sub, extraCancel = context.WithCancel(ctx)
+				sub, finishAttempt := context.WithCancel(ctx)
+				extraCancel = finishAttempt
 				extraDone = make(chan func(), 1)
 				idle.Reset(275 * time.Second)
-				go func(out chan func()) { out <- tryExtra(sub, s, j, func(msg string) { tr.log(msg); report(msg) }) }(extraDone)
+				go func(out chan func()) {
+					defer finishAttempt()
+					out <- tryExtra(sub, s, j, func(msg string) { tr.log(msg); report(msg) })
+				}(extraDone)
 				continue
 			}
 			if release != nil {

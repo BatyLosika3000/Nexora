@@ -121,10 +121,10 @@ final class DropInbox {
    if(!response.has("Drop")){cancelled=running;transfer=Lang.t("Передача остановлена");try{if(listener!=null)listener.close();if(activeSocket!=null)activeSocket.close();}catch(Exception ignored){}}
    return;
   }
-  if(!response.has("Drop")||SystemClock.elapsedRealtime()<retryAfter)return;
+  if(!response.has("Drop"))return;
   try{
    JSONObject o=new JSONObject(response.optString("Drop"));String id=o.getString("ID");
-   if(!id.matches("[0-9a-f]{32}"))return;
+   if(!id.matches("[0-9a-f]{32}")||id.equals(errorID)&&SystemClock.elapsedRealtime()<retryAfter)return;
    Context c=context.getApplicationContext();
    if("upload".equals(o.optString("Kind")))return;
    if("clipboard".equals(o.optString("Kind"))){
@@ -179,7 +179,7 @@ final class DropInbox {
   }catch(Exception ignored){}
  }
  static String mime(String name){int n=name.lastIndexOf('.');String m=n<0?null:MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substring(n+1).toLowerCase(Locale.ROOT));return m==null?"application/octet-stream":m;}
- static String hex(byte[] b){StringBuilder s=new StringBuilder();for(byte v:b)s.append(String.format(Locale.ROOT,"%02x",v&255));return s.toString();}
+ static String hex(byte[] b){return TransferProgress.hex(b);}
  static boolean local(String ip){if(!ip.matches("[0-9]{1,3}(\\.[0-9]{1,3}){3}"))return false;try{return InetAddress.getByName(ip).isSiteLocalAddress();}catch(Exception e){return false;}}
  static Uri receiveFile(Context c,String pair,JSONObject o,String session,PowerManager.WakeLock wake)throws Exception {
   if(o.optBoolean("Bluetooth")){
@@ -192,12 +192,12 @@ final class DropInbox {
       if(cancelled.equals(o.optString("ID"))||!paired(c,pair))throw new IOException("cancelled");
       try{
        JSONObject req=new JSONObject().put("Fetch",o.getString("ID")).put("FetchSession",session).put("Offset",offset);
-       JSONObject reply=Link.exchange(pair.split("[|]"),req.toString().getBytes("UTF-8"));
+       JSONObject reply=Link.exchange(pair.split("[|]"),req);
        if(reply==null||!o.getString("ID").equals(reply.optString("ID")))throw new IOException("expired");
        byte[] v=android.util.Base64.decode(reply.getString("Bytes"),android.util.Base64.NO_WRAP);
        if(v.length<1||v.length>len)throw new IOException("length");
        System.arraycopy(v,0,b,start,v.length);offset+=v.length;
-       transfer="Bluetooth · "+((int)(100.0*offset/o.getLong("Size")))+"%";
+
        
        return v.length;
       }catch(Exception e){if(attempt==2)throw new IOException(e);}
@@ -321,15 +321,25 @@ final class DropInbox {
      if(o.getLong("Size")>Environment.getExternalStorageDirectory().getUsableSpace())throw new IllegalArgumentException("space");
      ContentValues cv=new ContentValues();cv.put(MediaStore.Downloads.DISPLAY_NAME,o.getString("Name"));cv.put(MediaStore.Downloads.MIME_TYPE,mime(o.getString("Name")));cv.put(MediaStore.Downloads.RELATIVE_PATH,"Download/PhoneBridge/");cv.put(MediaStore.Downloads.IS_PENDING,1);
      uri=c.getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,cv);if(uri==null)throw new IOException("storage");
-     MessageDigest digest=MessageDigest.getInstance("SHA-256");long left=o.getLong("Size"),total=left;int lastProgress=-1;String key=o.getString("ID");
-     try(OutputStream out=c.getContentResolver().openOutputStream(uri,"w")){
+     MessageDigest digest=MessageDigest.getInstance("SHA-256");long left=o.getLong("Size"),total=left;String key=o.getString("ID");
+     TransferProgress sample=new TransferProgress();
+     String prefix=o.optBoolean("Bluetooth")?"Bluetooth · ":"Wi-Fi · ";
+     OutputStream target=c.getContentResolver().openOutputStream(uri,"w");
+     if(target==null)throw new IOException("storage");
+     try(OutputStream out=new BufferedOutputStream(target,128<<10)){
       byte[] buf=new byte[32768];
-      while(left>0){if(cancelled.equals(o.optString("ID"))||!paired(c,pair))throw new IOException("cancelled");int n=in.read(buf,0,(int)Math.min(left,buf.length));if(n<0)throw new EOFException();digest.update(buf,0,n);out.write(buf,0,n);left-=n;int pct=(int)(100.0*(total-left)/total);if(pct!=lastProgress){lastProgress=pct;CameraDrop.update(key,pct);}if(!o.optBoolean("Bluetooth"))transfer="Wi-Fi · "+(int)(100.0*(o.getLong("Size")-left)/o.getLong("Size"))+"%";}
+      while(left>0){
+       if(cancelled.equals(key)||!paired(c,pair))throw new IOException("cancelled");
+       int n=in.read(buf,0,(int)Math.min(left,buf.length));if(n<0)throw new EOFException();
+       digest.update(buf,0,n);out.write(buf,0,n);left-=n;
+       int pct=sample.sample(total-left,total,SystemClock.elapsedRealtime());
+       if(pct>=0){CameraDrop.update(key,pct);transfer=prefix+pct+"%";}
+      }
      }
      if(!o.getString("SHA256").equals(hex(digest.digest()))||!paired(c,pair))throw new IOException("integrity");
      if(cancelled.equals(o.getString("ID")))throw new IOException("cancelled");
      if(o.optBoolean("Confirm")){
-      JSONObject confirmation=Link.exchange(pair.split("[|]"),new JSONObject().put("Commit",o.getString("ID")).toString().getBytes("UTF-8"));
+      JSONObject confirmation=Link.exchange(pair.split("[|]"),new JSONObject().put("Commit",o.getString("ID")));
       if(confirmation==null||!o.getString("ID").equals(confirmation.optString("ID")))throw new IOException("cancelled");
      }
      cv.clear();cv.put(MediaStore.Downloads.IS_PENDING,0);if(c.getContentResolver().update(uri,cv,null,null)!=1)throw new IOException("publish");return uri;
@@ -339,7 +349,7 @@ final class DropInbox {
  private static boolean autoOpen(SharedPreferences p){
   return p.getBoolean("automatic",false)&&p.getBoolean("handoff_auto",p.getBoolean("drop_open",true));
  }
- private static String pairTag(String pair)throws Exception{
+ static String pairTag(String pair)throws Exception{
   return hex(MessageDigest.getInstance("SHA-256").digest(pair.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
  }
  static synchronized void clearPending(Context c){

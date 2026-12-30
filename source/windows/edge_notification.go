@@ -90,7 +90,7 @@ func (p noticePress) amount(now time.Time, reduce bool) (float64, bool) {
 	if reduce || p.at.IsZero() || now.Sub(p.at) >= duration {
 		return end, false
 	}
-	return p.from + (end-p.from)*smoothStep(float64(now.Sub(p.at))/float64(duration)), true
+	return p.from + (end-p.from)*islandEase(float64(now.Sub(p.at))/float64(duration)), true
 }
 func (p *noticePress) transition(now time.Time, down, reduce bool) {
 	if p.target == down {
@@ -176,11 +176,11 @@ func (p noticeHover) amount(now time.Time, reduce bool) (float64, bool) {
 	if p.target {
 		end = 1
 	}
-	duration := 190 * time.Millisecond
+	duration := noticeHoverTime
 	if reduce || p.at.IsZero() || now.Sub(p.at) >= duration {
 		return end, false
 	}
-	return p.from + (end-p.from)*smoothStep(float64(now.Sub(p.at))/float64(duration)), true
+	return p.from + (end-p.from)*islandEase(float64(now.Sub(p.at))/float64(duration)), true
 }
 func (p *noticeHover) set(now time.Time, target, reduce bool) bool {
 	if p.target == target {

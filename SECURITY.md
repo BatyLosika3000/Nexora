@@ -1,7 +1,7 @@
 # Security
 
 ## Supported version
-Windows 1.1.24 and Android 1.1.23 are test candidates; do not publish as stable before testing. Report suspected vulnerabilities privately to the maintainer using GitHub private vulnerability reporting once the repository owner enables it. Do not post pairing QR codes, pairing secrets, signing material, private notification content or full diagnostic logs publicly.
+This package targets Windows 1.2.1 and Android 1.2.1. Physical validation is outstanding. Report suspected vulnerabilities privately to the maintainer using GitHub private vulnerability reporting once the repository owner enables it. Do not post pairing QR codes, pairing secrets, signing material, private notification content or full diagnostic logs publicly.
 
 ## Design
 - Local authenticated control messages use AES-GCM with fresh challenges and nonces; pairing keys are stored using Android Keystore and Windows DPAPI.
@@ -14,3 +14,9 @@ Windows 1.1.24 and Android 1.1.23 are test candidates; do not publish as stable 
 LAN mode is explicitly selected during QR pairing. Android listens on local Wi-Fi TCP/UDP 47521. Windows initiates TCP control and pinned TLS file connections in both directions; no inbound Windows TCP listener is needed in this mode. Windows does not modify firewall rules or network profiles. Only directly attached private IPv4 peers on physical adapters are selected. UDP discovery uses HMAC-SHA256 with a nonce and authenticates the responding IPv4. TCP control authenticates both peers using fresh challenges before accepting AES-GCM frames. In LAN mode file endpoint addresses must match the authenticated control peer. No router port forwarding is required or recommended. If discovery fails, specify the phone IP in the application settings. Router isolation, VPN and administrator network policy can still prevent operation.
 
 Browser setup repairs only bundled files in the Nexora installation and its own per-user Native Messaging registrations. It does not force-install extensions, modify browser management policies or edit browser profile files.
+
+The updater trusts release publishers of BatyLosika3000/Nexora. It checks the repository ID, transport, archive size, GitHub asset SHA-256 and executable architecture. The digest is supplied by the same service as the binary. No independent publisher signature is enforced.
+
+## LAN hints
+
+A paired Android endpoint can supply 16 random bytes through the encrypted control link. Windows sends those bytes once via UDP to the address of the authenticated TCP peer. Android checks the peer, current token and expiration and consumes the hint before polling. The datagram cannot carry a command or initiate a file write. A test datagram must arrive before longer polling intervals are negotiated. The existing authenticated channel still handles all actions.

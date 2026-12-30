@@ -20,11 +20,14 @@ type popupLayout struct {
 }
 
 func detailLayout(lines int, title, reply, status bool) popupLayout {
-	l := popupLayout{titleY: 66, bodyY: 66}
+	return detailLayoutHeight(lines*20+5, title, reply, status)
+}
+func detailLayoutHeight(height int, title, reply, status bool) popupLayout {
+	l := popupLayout{titleY: 64, bodyY: 64}
 	if title {
-		l.bodyY += 29
+		l.bodyY += 31
 	}
-	l.bodyH = min(144, max(28, lines*20+5))
+	l.bodyH = min(144, max(28, height))
 	l.height = l.bodyY + l.bodyH + 17
 	if reply {
 		l.replyY = l.height - 4

@@ -9,12 +9,12 @@ import (
 // samples the actual current geometry, so bursts/reversal never reset to zero.
 const (
 	islandOpen       = 280 * time.Millisecond
-	islandExpand     = 220 * time.Millisecond
+	islandExpand     = 300 * time.Millisecond
 	islandCenter     = 320 * time.Millisecond
 	islandRemove     = 200 * time.Millisecond
 	islandResult     = 300 * time.Millisecond
 	islandCall       = 300 * time.Millisecond
-	islandClose      = 320 * time.Millisecond
+	islandClose      = 420 * time.Millisecond
 	islandBackground = 0x29263c
 	islandRaised     = 0x37334b
 	islandButton     = 0x4c4569
@@ -78,7 +78,7 @@ func (m *islandMotion) retarget(now time.Time, to islandFrame, duration time.Dur
 	if reduce {
 		duration = 0
 	}
-	*m = islandMotion{from: from, to: to, velocity: vel, start: now, duration: duration}
+	*m = islandMotion{from: from, to: to, velocity: vel, start: now, duration: duration, balanced: from.H > 0}
 }
 func (m *islandMotion) seed(f islandFrame) { *m = islandMotion{from: f, to: f} }
 
@@ -96,7 +96,7 @@ func islandCardFrame(n *edgeEvent) islandFrame {
 		return playerFrame(false)
 	}
 	if n.progress {
-		return islandFrame{W: 420, H: 86, Card: 1}
+		return transferFrame()
 	}
 	if n.Note.Kind == "call" {
 		return islandFrame{W: 416, H: 88, Card: 1}
@@ -153,3 +153,9 @@ func islandAppNotes(list []*edgeEvent) []Note {
 	}
 	return out
 }
+
+// These are presentation values. The last notification can lose its action
+// immediately without erasing the still-visible pixels of a shrinking panel.
+func surfaceOpacity(h float64) float64 { return smoothStep((h - 7) / 29) }
+func badgeOpacity(h float64) float64   { return smoothStep((h - 19) / 22) }
+func transferFrame() islandFrame       { return islandFrame{W: 420, H: 74, Card: 1} }

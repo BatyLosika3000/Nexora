@@ -102,7 +102,11 @@ func (s *Server) uploadStatusLocked(id string) map[string]string {
 }
 func (s *Server) uploadReply(u *uploadJob) map[string]string {
 	b, _ := json.Marshal(u.drop.offer)
-	return map[string]string{"ID": u.id, "Status": "ready", "Offer": string(b), "Offset": fmt.Sprint(u.written)}
+	reply := map[string]string{"ID": u.id, "Status": "ready", "Offer": string(b), "Offset": fmt.Sprint(u.written)}
+	if u.drop.offer.Bluetooth {
+		reply["ChunkBytes"] = fmt.Sprint(chunkBytes)
+	}
+	return reply
 }
 func (s *Server) beginUploadLocked(r uploadRequest) map[string]string {
 	fail := func(status string) map[string]string { return map[string]string{"ID": r.ID, "Status": status} }
@@ -336,11 +340,16 @@ func (s *Server) uploadChunkLocked(r uploadChunk) map[string]string {
 	if u == nil || u.id != r.ID || !u.drop.offer.Bluetooth {
 		return fail("unknown")
 	}
-	if len(r.Data) > 18000 || r.Offset < 0 {
+	if len(r.Data) > base64.StdEncoding.EncodedLen(chunkBytes) || r.Offset < 0 {
 		return fail("error")
 	}
-	b, e := base64.StdEncoding.DecodeString(r.Data)
-	if e != nil || len(b) == 0 || len(b) > 12288 || r.Offset > u.size || int64(len(b)) > u.size-r.Offset {
+	// URL-safe base64 avoids escaped slashes in Android JSONObject.
+	encoding := base64.StdEncoding
+	if strings.ContainsAny(r.Data, "-_") {
+		encoding = base64.URLEncoding
+	}
+	b, e := encoding.DecodeString(r.Data)
+	if e != nil || len(b) == 0 || len(b) > chunkBytes || r.Offset > u.size || int64(len(b)) > u.size-r.Offset {
 		return fail("error")
 	}
 	if r.Offset == u.written {

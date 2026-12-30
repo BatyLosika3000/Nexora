@@ -12,6 +12,7 @@ import (
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 	"os"
+	"os/exec"
 	"path/filepath"
 
 	"strconv"
@@ -134,11 +135,16 @@ func runUI(s *Server, reset func(), bt windows.Handle) {
 			}
 		})
 	}
-	tabs := new(bridgePages)
-	var quick *walk.Action
 
-	var memory *walk.Label
-	var status, statusDot, feedback, video, toastMode, received, nearStatus, wakeStatus, prewarmStatus *walk.Label
+	var quick *walk.Action
+	var dashboardNotice string
+	savedLanguage := "ru"
+	if uiEnglish {
+		savedLanguage = "en"
+	}
+
+	nearStatus, wakeStatus, prewarmStatus := localText("BLE: ожидание"), localText("GATT · ожидание телефона"), localText("Wi-Fi Direct · ожидание")
+	var status, statusDot, feedback, video, toastMode, received *walk.Label
 	var bleScanner scannerState
 	var history *walk.TextEdit
 	var targets *walk.ComboBox
@@ -264,7 +270,7 @@ func runUI(s *Server, reset func(), bt windows.Handle) {
 	stopBatch := func() {
 		if cancelBatch != nil {
 			cancelBatch()
-			stopButton.SetEnabled(false)
+			stopButton.SetVisible(false)
 		}
 	}
 	startBatch := func(items []string, probe bool, result ...chan bool) {
@@ -279,7 +285,7 @@ func runUI(s *Server, reset func(), bt windows.Handle) {
 		largeBT := false
 		ctx, cancel := context.WithCancel(context.Background())
 		cancelBatch = cancel
-		stopButton.SetEnabled(true)
+		stopButton.SetVisible(true)
 		if zone != nil {
 			zone.begin(items[0], 1, len(items))
 		}
@@ -348,7 +354,7 @@ func runUI(s *Server, reset func(), bt windows.Handle) {
 				}
 				cancel()
 				cancelBatch = nil
-				stopButton.SetEnabled(false)
+				stopButton.SetVisible(false)
 				busy = false
 				msg := localText("Получено телефоном")
 				if err != nil {
@@ -363,7 +369,7 @@ func runUI(s *Server, reset func(), bt windows.Handle) {
 				}
 				if probe && !cancelled {
 
-					walk.MsgBox(m, localText("Проверка Wi-Fi"), msg+"\r\n\r\n"+s.diagnostics(), walk.MsgBoxIconInformation)
+					dashboardNotice = msg
 				}
 			})
 		}()
@@ -383,7 +389,7 @@ func runUI(s *Server, reset func(), bt windows.Handle) {
 		sendClipboardButton.SetEnabled(false)
 		ctx, cancel := context.WithCancel(context.Background())
 		cancelBatch = cancel
-		stopButton.SetEnabled(true)
+		stopButton.SetVisible(true)
 		clipboardStatus.SetText(localText("Передаю текст по Bluetooth…"))
 		video.SetText(localText("Передаю текст по Bluetooth…"))
 		if zone != nil {
@@ -397,7 +403,7 @@ func runUI(s *Server, reset func(), bt windows.Handle) {
 				cancelBatch = nil
 				busy = false
 				sendClipboardButton.SetEnabled(true)
-				stopButton.SetEnabled(false)
+				stopButton.SetVisible(false)
 				msg := localText("Текст передан телефону")
 				if err != nil {
 					msg = err.Error()
@@ -424,190 +430,354 @@ func runUI(s *Server, reset func(), bt windows.Handle) {
 		}
 		sendText(v)
 	}
+	applyFiles := func(old, next Note) {
+		idx := currentFileIndex(allNotes, old)
+		if idx < 0 || old == next {
+			return
+		}
+		if next.received == nil {
+			allNotes = append(allNotes[:idx], allNotes[idx+1:]...)
+			delete(pendingPopup, old.ID)
+		} else {
+			allNotes[idx] = next
+		}
+		refreshLog()
+		if pop != nil {
+			pop.update(allNotes, notes, hide.Checked(), "")
+		}
+		if edge != nil {
+			if edge.pending != nil && edge.pending.ID == old.ID {
+				if next.received == nil {
+					edge.pending = nil
+				} else {
+					edge.pending.Note = next
+				}
+			}
+			if edge.active != nil && edge.active.ID == old.ID {
+				if next.received == nil {
+					edge.active.action = nil
+					edge.activation = nil
+					edge.retreat(time.Now())
+				} else {
+					edge.active.Note = next
+				}
+				edge.dirty = true
+			}
+		}
+	}
+
+	markReceivedRead := func(cards []Note) {
+		for _, n := range cards {
+			applyFiles(n, Note{})
+		}
+	}
+	openReceived := func() {
+		if uploadFolder != "" && os.MkdirAll(uploadFolder, 0700) == nil && openInbox(uploadFolder) {
+			markReceivedRead(receivedSnapshot(allNotes))
+		} else {
+			dashboardNotice = localText("Не удалось открыть папку загрузок.")
+		}
+	}
+	// Keep Shell COM calls off the UI thread. Recheck snapshot identities on return.
+	watching := false
+	var watchFolder func()
+	watchFolder = func() {
+		if watching || shuttingDown.Load() {
+			return
+		}
+		cards := receivedSnapshot(allNotes)
+		if len(cards) == 0 {
+			return
+		}
+		watching = true
+		time.AfterFunc(650*time.Millisecond, func() {
+			if shuttingDown.Load() {
+				return
+			}
+			seen := viewingDownloads(downloads, uploadFolder)
+			syncUI(func() {
+				watching = false
+				if seen {
+					markReceivedRead(cards)
+				}
+				watchFolder()
+			})
+		})
+	}
 	submit := func(items []string) { startBatch(items, false) }
+	pairReset := func() {
+		if busy {
+			walk.MsgBox(m, "Nexora", localText("Дождись завершения передачи"), walk.MsgBoxIconInformation)
+			return
+		}
+		if walk.MsgBox(m, "Nexora", localText("Заменить ключ Bluetooth для всех телефонов?"), walk.MsgBoxYesNo|walk.MsgBoxIconQuestion) == walk.DlgCmdYes {
+			reset()
+			clear()
+		}
+	}
+	saveIPValue := func() error {
+		host := strings.TrimSpace(lanIPBox.Text())
+		if !s.setLANHint(host) {
+			return fmt.Errorf("%s", localText("Введи локальный IPv4 телефона или оставь поле пустым."))
+		}
+		if e := os.WriteFile(filepath.Join(filepath.Dir(path), "lan-phone.txt"), []byte(host), 0600); e != nil {
+			return e
+		}
+		return nil
+	}
+	saveIP := func() {
+		if err := saveIPValue(); err != nil {
+			dashboardNotice = err.Error()
+		} else {
+			dashboardNotice = localText("Адрес сохранён. Nexora повторит подключение.")
+		}
+	}
+	sampleMode := 1
+	previewPaused := false
+	applyAppearance := func(v panelAppearance, preview bool) {
+		appearance = v
+		if pop != nil && (!preview || pop.win.Visible()) {
+			pop.applyAppearance()
+		}
+		var cursor win.POINT
+		win.GetCursorPos(&cursor)
+		if zone != nil {
+			if zone.visible {
+				zone.work = panelWork(cursor)
+			}
+			zone.dirty = true
+		}
+		if edge != nil {
+			edge.bg, edge.ink, edge.secondary, edge.highlight = v.Background, v.Text, v.muted(), v.Accent
+			if edge.active != nil {
+				edge.work = panelWork(cursor)
+			}
+			edge.dirty = true
+			now := time.Now()
+			if preview && !previewPaused {
+				edge.previewMode = sampleMode + 1
+				edge.work = panelWork(cursor)
+			} else {
+				edge.previewMode = 0
+				edge.previewShape = islandMotion{}
+			}
+			edge.tick(now)
+		}
+	}
+	appearanceSettings := func() { appearanceDialog(m, applyAppearance) }
+	testOverlay := func() {
+		if edge != nil {
+			edge.statusLine(localText("Проверка связи · локальный тест"))
+		} else if pop != nil {
+			pop.openHistory()
+		} else {
+			toastMode.SetText(localText("Верхняя панель недоступна · история в основном окне"))
+		}
+	}
+	testNetwork := func() {
+		if !busy {
+			startBatch([]string{"Nexora-WiFi-Test.bin"}, true)
+		}
+	}
+	directDiagnostic := func() string {
+		b, ok := s.radioInfo()
+		msg := directReason(b, ok)
+		if msg == "" {
+			msg = localText("Телефон готов. Для проверки в разных сетях используй «Проверить Wi-Fi · 2 МБ». Android может запросить подтверждение.")
+		}
+		if ok {
+			s.mu.Lock()
+			age := time.Since(s.radio.last)
+			s.mu.Unlock()
+			msg += fmt.Sprintf(localText("\r\n%s · статус %.1f с назад"), directUplinkStatus(b), age.Seconds())
+		}
+		if ok && b.NativeCapable {
+			msg += localText("\r\nЭкспериментальный P2P доступен.")
+		}
+		if ok && b.PhoneVPN {
+			msg += localText("\r\nVPN активен. Для передачи по Wi-Fi нужен доступ к локальной сети на обоих устройствах.")
+		}
+		return msg
+	}
+	testDirect := func() { walk.MsgBox(m, "Wi-Fi Direct", directDiagnostic(), walk.MsgBoxIconInformation) }
+	sendURL := func() {
+		if v := strings.TrimSpace(linkBox.Text()); validLink(v) {
+			submit([]string{v})
+		} else {
+			video.SetText(localText("Введи ссылку HTTP или HTTPS"))
+		}
+	}
+	pickFile := func() {
+		d := walk.FileDialog{Title: localText("Отправить файл на телефон"), Filter: localText("Все файлы (*.*)|*.*")}
+		if ok, _ := d.ShowOpen(m); ok {
+			submit([]string{d.FilePath})
+		}
+	}
+	openLink := func() {
+		if validLink(phoneLink) {
+			launch(phoneLink)
+		}
+	}
+	cancelUpload := func() {
+		s.mu.Lock()
+		if s.upload != nil {
+			s.abortUploadLocked(s.upload, "cancelled")
+		}
+		s.mu.Unlock()
+	}
+	showZone := func() {
+		if zone != nil {
+			if !zone.busy {
+				zone.reset()
+			}
+			zone.show()
+		}
+	}
 	title := Font{Family: "Segoe UI Semibold", PointSize: 12}
-	blue := mdColor(mdPrimary)
-	ink := mdColor(mdText)
-	muted := mdColor(mdMuted)
+	ink, blue, muted := mdColor(mdText), mdColor(mdPrimary), mdColor(mdMuted)
+	base := SolidColorBrush{Color: mdColor(mdBase)}
 	paper := SolidColorBrush{Color: mdColor(mdSurface)}
-	lavender := SolidColorBrush{Color: mdColor(mdBase)}
 	field := SolidColorBrush{Color: mdColor(mdField)}
-	page := VBox{Margins: Margins{Left: 24, Right: 24, Top: 20, Bottom: 20}, Spacing: 11}
+	section := func(name string) Widget {
+		icons := map[string]string{"На телефон": "\ue898", "С телефона": "\ue896", "Уведомления": "\uea8f", "Быстрый ответ": "\ue97a", "Подключение": "\ue701", "Браузер": "\ue774", "Верхняя панель": "\ue7f4", "Приложение": "\ue713", "Состояние соединения": "\ue9d9"}
+		return row(Label{Text: icons[name], TextColor: blue, Font: Font{Family: "Segoe MDL2 Assets", PointSize: 12}}, Label{Text: localText(name), Font: title, TextColor: ink}, HSpacer{})
+	}
+	hint := func(t string) TextLabel {
+		return TextLabel{Text: localText(t), MinSize: Size{Width: 160}, TextColor: muted}
+	}
+	action := func(label, role string, width int, f func()) PushButton {
+		return PushButton{Name: role, Text: localText(label), MinSize: Size{Width: width, Height: 36}, OnClicked: f}
+	}
+	info := func(dst **walk.Label, t string) Label {
+		return Label{AssignTo: dst, EllipsisMode: EllipsisEnd, TextColor: muted, Text: localText(t)}
+	}
+	input := func(edit LineEdit) Composite {
+		edit.Background = field
+		return Composite{Name: "md-field", Background: field, StretchFactor: 3, Layout: VBox{Margins: Margins{Left: 7, Right: 7, Top: 8, Bottom: 8}, Spacing: 0}, Children: []Widget{edit}}
+	}
 	card := func(children ...Widget) Composite {
-		return Composite{Name: "md-card", Background: SolidColorBrush{Color: mdColor(mdRaised)}, Layout: VBox{Margins: Margins{Left: 16, Right: 16, Top: 12, Bottom: 12}, Spacing: 7}, Children: children}
+		return Composite{Name: "md-page", Background: paper, Layout: VBox{Margins: Margins{Left: 20, Right: 20, Top: 17, Bottom: 17}, Spacing: 10}, Children: children}
 	}
-	heading := func(t string) Label {
-		return Label{Text: t, Font: Font{Family: "Segoe UI", PointSize: 20, Bold: true}, TextColor: ink}
+	column := func(children ...Widget) Composite {
+		return Composite{MinSize: Size{Width: 404}, StretchFactor: 1, Layout: VBox{Alignment: AlignHNearVNear, MarginsZero: true, Spacing: 14}, Children: children}
 	}
-	e := (MainWindow{AssignTo: &m, Visible: false, Title: "Nexora", Background: lavender, Font: Font{Family: "Segoe UI", PointSize: 10}, Size: Size{Width: 1000, Height: 760}, MinSize: Size{Width: 900, Height: 690}, Layout: VBox{Margins: Margins{Left: 20, Right: 20, Top: 14, Bottom: 18}, Spacing: 14}, Children: []Widget{
-		row(Label{Text: "\ue8ce", Font: Font{Family: "Segoe MDL2 Assets", PointSize: 19}, TextColor: blue}, Label{Text: "Nexora", Font: Font{Family: "Segoe UI", PointSize: 19, Bold: true}, TextColor: ink}, HSpacer{},
-			Composite{Name: "md-status", Background: SolidColorBrush{Color: mdColor(mdRaised)}, Layout: HBox{Margins: Margins{Left: 12, Right: 12, Top: 7, Bottom: 7}, Spacing: 7}, Children: []Widget{
-				Label{AssignTo: &statusDot, Text: "●", TextColor: blue}, Label{EllipsisMode: EllipsisEnd, AssignTo: &status, TextColor: muted, Text: localText("Ожидание телефона")}}},
-			PushButton{Name: "outlined", MinSize: Size{Width: 94, Height: 36}, Text: localText("В трей"), OnClicked: func() { m.Hide() }}),
-		Composite{Layout: HBox{MarginsZero: true, Spacing: 16}, StretchFactor: 1, Children: []Widget{
-			Composite{Background: lavender, MinSize: Size{Width: 202}, MaxSize: Size{Width: 202}, Layout: VBox{MarginsZero: true, Spacing: 8}, Children: []Widget{
-				tabs.nav(0, "\ue715", localText("Уведомления")), tabs.nav(1, "\ue898", localText("Передача")), tabs.nav(2, "\ue713", localText("Настройки")), VSpacer{},
-				Label{Text: localText("  Версия 1.1.24"), TextColor: muted}}},
-			Composite{Name: "md-page", AssignTo: &tabs.pages[0], Background: paper, StretchFactor: 1, Layout: page, Children: []Widget{
-				row(heading(localText("Уведомления")), HSpacer{}, PushButton{Name: "outlined", MinSize: Size{Height: 36, Width: 98}, Text: localText("Очистить"), OnClicked: clear}),
-				Composite{Name: "md-field", Background: field, StretchFactor: 3, MinSize: Size{Height: 160}, Layout: VBox{Margins: Margins{Left: 5, Right: 5, Top: 5, Bottom: 5}, Spacing: 0}, Children: []Widget{
-					TextEdit{AssignTo: &history, Background: field, ReadOnly: true, VScroll: true, Text: localText("Пока нет уведомлений.\r\nНовые сообщения появятся здесь."), MaxLength: 60000, MinSize: Size{Height: 125}, StretchFactor: 1}}},
-				Label{Text: localText("Быстрый ответ"), Font: title, TextColor: blue},
-				ComboBox{AssignTo: &targets, Background: field, MinSize: Size{Height: 36}, Model: []string{}},
-				row(Composite{Name: "md-field", Background: field, StretchFactor: 5, Layout: VBox{Margins: Margins{Left: 4, Right: 4, Top: 6, Bottom: 6}, Spacing: 0}, Children: []Widget{LineEdit{AssignTo: &draft, Background: field, MaxLength: 1000, Enabled: false, CueBanner: localText("Выбери сообщение выше")}}}, PushButton{Name: "primary", MinSize: Size{Height: 36, Width: 105}, AssignTo: &send, Enabled: false, Text: localText("Ответить"), OnClicked: reply}),
-				Label{EllipsisMode: EllipsisEnd, AssignTo: &feedback, Text: localText("Ответ через действие исходного уведомления"), TextColor: muted},
-			}},
-			Composite{Name: "md-page", AssignTo: &tabs.pages[1], Visible: false, Background: paper, StretchFactor: 1, Layout: page, Children: []Widget{
-				heading(localText("Передача")), card(Label{Text: localText("На телефон"), Font: title, TextColor: blue},
-					TextLabel{MinSize: Size{Width: 180}, TextColor: muted, Text: localText("Перетащи файл, папку, ссылку, вкладку или выделенный текст к верхнему центру экрана. Папки отправляются как ZIP.")},
-					row(PushButton{MinSize: Size{Height: 33}, Text: localText("Показать полоску"), OnClicked: func() {
-						if zone != nil {
-							if !zone.busy {
-								zone.reset()
-							}
-							zone.show()
+	var home, preferences *walk.Composite
+	var switchView *walk.PushButton
+	settingsOpen := false
+	redraw := func() {
+		if shuttingDown.Load() || !m.Visible() || win.IsIconic(m.Handle()) {
+			return
+		}
+		win.RedrawWindow(m.Handle(), nil, 0, win.RDW_INVALIDATE|win.RDW_ERASE|win.RDW_FRAME|win.RDW_ALLCHILDREN|win.RDW_UPDATENOW)
+	}
+
+	showSettings := func(show bool) {
+		if settingsOpen == show {
+			return
+		}
+		settingsOpen = show
+		// Keep the header and client enabled during page changes. Hide the
+		// previous sibling first so it cannot clip the incoming child windows.
+		old, next := home, preferences
+		if !show {
+			old, next = preferences, home
+		}
+		old.SetVisible(false)
+		next.SetVisible(true)
+		if show {
+			switchView.SetText(localText("На главную"))
+		} else {
+			switchView.SetText(localText("Настройки"))
+		}
+		m.RequestLayout()
+		redraw()
+		// Walk may apply a pending layout after the click handler returns.
+		syncUI(redraw)
+	}
+	diagnostics := func() {
+		var dlg *walk.Dialog
+		form := Dialog{AssignTo: &dlg, Title: localText("Диагностика"), Background: base, Font: Font{Family: "Segoe UI", PointSize: 10}, MinSize: Size{Width: 510}, Layout: VBox{Margins: Margins{Left: 16, Right: 16, Top: 16, Bottom: 16}, Spacing: 12}, Children: []Widget{
+			card(section("Состояние соединения"), hint(nearStatus), hint(wakeStatus), hint(prewarmStatus), hint(ramMB())),
+			row(action("Проверить Wi-Fi · 2 МБ", "primary", 198, func() { dlg.Accept(); testNetwork() }), action("Wi-Fi Direct", "outlined", 110, func() { dlg.Accept(); testDirect() }), action("Последняя передача", "outlined", 162, func() {
+				walk.MsgBox(dlg, localText("Последняя передача"), s.diagnostics(), walk.MsgBoxIconInformation)
+			})),
+		}}
+		if err := form.Create(m); err != nil {
+			walk.MsgBox(m, "Nexora", err.Error(), walk.MsgBoxIconError)
+			return
+		}
+		mdStyleMain(dlg)
+		dlg.Run()
+	}
+	sendFile := action("Выбрать файл…", "primary", 148, pickFile)
+	clip := action("Из буфера", "outlined", 118, sendClip)
+	clip.AssignTo = &sendClipboardButton
+	stop := action("Отменить", "danger", 105, stopBatch)
+	stop.AssignTo = &stopButton
+	stop.Visible = false
+	cancelFile := action("Отменить", "danger", 105, cancelUpload)
+	cancelFile.AssignTo = &cancelReceiveButton
+	cancelFile.Visible = false
+	replyButton := action("Ответить", "primary", 104, reply)
+	replyButton.AssignTo = &send
+	replyButton.Enabled = false
+	var linkAction *walk.PushButton
+	link := action("Открыть ссылку", "outlined", 140, openLink)
+	link.AssignTo = &linkAction
+	link.Enabled = false
+	statusText := info(&status, "Ожидание телефона")
+	statusText.MinSize = Size{Width: 230}
+	statusText.StretchFactor = 1
+	inbox := card(
+		row(section("Уведомления"), action("Очистить", "outlined", 105, clear)),
+		Composite{Name: "md-field", Background: field, StretchFactor: 3, MinSize: Size{Height: 125}, Layout: VBox{Margins: Margins{Left: 6, Right: 6, Top: 6, Bottom: 6}, Spacing: 0}, Children: []Widget{
+			TextEdit{AssignTo: &history, Background: field, ReadOnly: true, VScroll: true, Text: localText("Пока нет уведомлений.\r\nНовые сообщения появятся здесь."), MaxLength: 60000, MinSize: Size{Height: 105}, StretchFactor: 1}}},
+		section("Быстрый ответ"),
+		ComboBox{AssignTo: &targets, Background: field, MinSize: Size{Height: 36}, Model: []string{}},
+		row(input(LineEdit{AssignTo: &draft, MaxLength: 1000, Enabled: false, CueBanner: localText("Текст ответа")}), replyButton),
+		info(&feedback, "Выбери уведомление для ответа"))
+	inbox.StretchFactor = 1
+	e := (MainWindow{AssignTo: &m, Visible: false, Title: "Nexora", Background: base, Font: Font{Family: "Segoe UI", PointSize: 10}, Size: Size{Width: 960, Height: 660}, MinSize: Size{Width: 890, Height: 595}, Layout: VBox{Margins: Margins{Left: 20, Right: 20, Top: 15, Bottom: 18}, Spacing: 15}, Children: []Widget{
+		row(Label{Text: "\ue8ce", Font: Font{Family: "Segoe MDL2 Assets", PointSize: 18}, TextColor: blue}, Label{Text: "Nexora", Font: Font{Family: "Segoe UI", PointSize: 19, Bold: true}, TextColor: ink},
+			Composite{Name: "md-status", Background: paper, StretchFactor: 1, Layout: HBox{Margins: Margins{Left: 14, Right: 14, Top: 8, Bottom: 8}, Spacing: 8}, Children: []Widget{Label{AssignTo: &statusDot, Text: "●", TextColor: blue}, statusText}},
+			PushButton{AssignTo: &switchView, Name: "outlined", MinSize: Size{Width: 128, Height: 38}, MaxSize: Size{Width: 138, Height: 38}, Text: localText("Настройки"), OnClicked: func() { showSettings(!settingsOpen) }}),
+		Composite{AssignTo: &home, StretchFactor: 1, Layout: HBox{MarginsZero: true, Spacing: 16}, Children: []Widget{
+			column(
+				card(section("На телефон"), hint("Перетащи файл или вкладку к верхнему краю экрана либо выбери файл здесь."),
+					row(sendFile, clip),
+					row(input(LineEdit{AssignTo: &linkBox, CueBanner: "https://…", OnKeyDown: func(k walk.Key) {
+						if k == walk.KeyReturn {
+							sendURL()
 						}
-					}}, HSpacer{})),
-				row(Composite{Name: "md-field", Background: field, StretchFactor: 5, Layout: VBox{Margins: Margins{Left: 4, Right: 4, Top: 6, Bottom: 6}, Spacing: 0}, Children: []Widget{LineEdit{AssignTo: &linkBox, Background: field, CueBanner: "https://…"}}}, PushButton{Name: "primary", MinSize: Size{Height: 36}, Text: localText("Отправить ссылку"), OnClicked: func() {
-					if v := strings.TrimSpace(linkBox.Text()); validLink(v) {
-						submit([]string{v})
-					} else {
-						video.SetText(localText("Введи ссылку HTTP или HTTPS"))
-					}
-				}}),
-				PushButton{Name: "primary", MinSize: Size{Height: 38}, Text: localText("Отправить файл…"), OnClicked: func() {
-					d := walk.FileDialog{Title: localText("Отправить файл на телефон"), Filter: localText("Все файлы (*.*)|*.*")}
-					if ok, _ := d.ShowOpen(m); ok {
-						submit([]string{d.FilePath})
-					}
-				}},
-				row(PushButton{MinSize: Size{Height: 33}, AssignTo: &sendClipboardButton, Text: localText("Отправить буфер обмена"), OnClicked: sendClip}, Label{EllipsisMode: EllipsisEnd, AssignTo: &clipboardStatus, Text: localText("Win+V · текст"), TextColor: blue}, HSpacer{}),
-				row(Label{EllipsisMode: EllipsisEnd, AssignTo: &video, TextColor: blue, Text: localText("Ожидаю передачу")}, HSpacer{}, PushButton{Name: "danger", MinSize: Size{Height: 34}, AssignTo: &stopButton, Enabled: false, Text: localText("Отменить передачу"), OnClicked: stopBatch}),
-				row(PushButton{MinSize: Size{Height: 33}, Text: localText("Проверить Wi-Fi · 2 МБ"), OnClicked: func() {
-					if !busy {
-						startBatch([]string{"Nexora-WiFi-Test.bin"}, true)
-					}
-				}}, PushButton{MinSize: Size{Height: 33}, Text: "Wi-Fi Direct", OnClicked: func() {
-					b, ok := s.radioInfo()
-					msg := directReason(b, ok)
-					if msg == "" {
-						msg = localText("Телефон готов. Для проверки в разных сетях используй «Проверить Wi-Fi · 2 МБ». Android может запросить подтверждение.")
-					}
-					if ok {
-						s.mu.Lock()
-						age := time.Since(s.radio.last)
-						s.mu.Unlock()
-						msg += fmt.Sprintf(localText("\r\n%s · статус %.1f с назад"), directUplinkStatus(b), age.Seconds())
-					}
-					if ok && b.NativeCapable {
-						msg += localText("\r\nЭкспериментальный P2P доступен.")
-					}
-					if ok && b.PhoneVPN {
-						msg += localText("\r\nVPN активен. Для передачи по Wi-Fi нужен доступ к локальной сети на обоих устройствах.")
-					}
-					walk.MsgBox(m, "Wi-Fi Direct", msg, walk.MsgBoxIconInformation)
-				}}, PushButton{MinSize: Size{Height: 33}, Text: localText("Диагностика"), OnClicked: func() {
-					walk.MsgBox(m, localText("Последняя передача"), s.diagnostics(), walk.MsgBoxIconInformation)
-				}}, HSpacer{}),
-				card(Label{Text: localText("С телефона"), Font: title, TextColor: blue},
-					Label{EllipsisMode: EllipsisEnd, AssignTo: &received, TextColor: muted, Text: localText("Пока нет полученных ссылок")},
-					Label{EllipsisMode: EllipsisEnd, AssignTo: &uploadStatus, TextColor: muted, Text: localText("Полученные файлы · Загрузки / PhoneBridge")},
-					row(PushButton{MinSize: Size{Height: 33}, Text: localText("Папка файлов"), OnClicked: func() {
-						if uploadFolder != "" && os.MkdirAll(uploadFolder, 0700) == nil {
-							launch(uploadFolder)
+					}}), action("Отправить", "outlined", 108, sendURL)),
+					row(info(&video, "Ожидаю передачу"), stop), info(&clipboardStatus, "Из буфера отправляется только текст")),
+				card(section("С телефона"), row(info(&uploadStatus, "Загрузки / PhoneBridge"), cancelFile), info(&received, "Пока нет полученных ссылок"),
+					row(action("Открыть папку", "primary", 140, openReceived), link)), VSpacer{}),
+			column(inbox),
+		}},
+		Composite{AssignTo: &preferences, Visible: false, StretchFactor: 1, Layout: HBox{MarginsZero: true, Spacing: 16}, Children: []Widget{
+			column(
+				card(section("Подключение"), hint("Выбери способ связи и отсканируй QR-код в Nexora на телефоне."),
+					row(action("Локальная сеть · QR", "primary", 158, func() { displayQR(m, s, true) }), action("Bluetooth + Wi-Fi · QR", "outlined", 182, func() { displayQR(m, s, false) })),
+					Label{Text: localText("IP телефона"), TextColor: ink},
+					hint("Оставь поле пустым для автоматического поиска."),
+					row(input(LineEdit{AssignTo: &lanIPBox, Text: s.lanHint, MaxLength: 15, CueBanner: "192.168.1.10", OnKeyDown: func(k walk.Key) {
+						if k == walk.KeyReturn {
+							saveIP()
 						}
-					}},
-						PushButton{MinSize: Size{Height: 33}, Text: localText("Открыть ссылку"), OnClicked: func() {
-							if validLink(phoneLink) {
-								launch(phoneLink)
-							}
-						}}, PushButton{Name: "danger", MinSize: Size{Height: 34}, AssignTo: &cancelReceiveButton, Text: localText("Отменить приём"), Enabled: false, OnClicked: func() {
-							s.mu.Lock()
-							if s.upload != nil {
-								s.abortUploadLocked(s.upload, "cancelled")
-							}
-							s.mu.Unlock()
-						}})), VSpacer{}}}, Composite{Name: "md-page", AssignTo: &tabs.pages[2], Visible: false, Background: paper, StretchFactor: 1, Layout: page, Children: []Widget{heading(localText("Настройки")),
-				card(Label{Text: localText("Связь с телефоном"), Font: title, TextColor: blue},
-					TextLabel{MinSize: Size{Width: 180}, TextColor: muted, Text: localText("Для уведомлений выбери этот компьютер в Nexora на телефоне и сканируй QR.")},
-					row(PushButton{Name: "primary", MinSize: Size{Height: 33}, Text: localText("Bluetooth + Wi-Fi · QR"), OnClicked: func() { displayQR(m, s, false) }}, PushButton{MinSize: Size{Height: 33}, Text: localText("Локальная сеть · QR"), OnClicked: func() { displayQR(m, s, true) }}, PushButton{Name: "danger", MinSize: Size{Height: 33}, Text: localText("Сбросить связь"), OnClicked: func() {
-						if busy {
-							walk.MsgBox(m, "Nexora", localText("Дождись завершения передачи"), walk.MsgBoxIconInformation)
-							return
-						}
-						if walk.MsgBox(m, "Nexora", localText("Заменить ключ Bluetooth для всех телефонов?"), walk.MsgBoxYesNo|walk.MsgBoxIconQuestion) == walk.DlgCmdYes {
-							reset()
-							clear()
-						}
-					}}, HSpacer{}),
-					row(LineEdit{AssignTo: &lanIPBox, Text: s.lanHint, CueBanner: localText("IP телефона (если поиск не сработал)"), MaxLength: 15, StretchFactor: 1}, PushButton{Text: localText("Сохранить IP"), OnClicked: func() {
-						host := strings.TrimSpace(lanIPBox.Text())
-						if !s.setLANHint(host) {
-							walk.MsgBox(m, "Nexora", localText("Введи локальный IPv4 телефона или оставь поле пустым."), walk.MsgBoxIconInformation)
-							return
-						}
-						if e := os.WriteFile(filepath.Join(filepath.Dir(path), "lan-phone.txt"), []byte(host), 0600); e != nil {
-							walk.MsgBox(m, "Nexora", e.Error(), walk.MsgBoxIconError)
-							return
-						}
-						walk.MsgBox(m, "Nexora", localText("Адрес сохранён. Nexora повторит подключение."), walk.MsgBoxIconInformation)
-					}}),
-					Label{EllipsisMode: EllipsisEnd, AssignTo: &nearStatus, TextColor: muted, Text: localText("BLE: ожидание")},
-					Label{EllipsisMode: EllipsisEnd, AssignTo: &wakeStatus, TextColor: muted, Text: localText("GATT · ожидание телефона")},
-					CheckBox{MinSize: Size{Height: 34}, AssignTo: &prewarmEnabled, Text: localText("Подготавливать Wi-Fi Direct рядом"), Checked: !fileExists(path + ".direct-warm-off")},
-					Label{EllipsisMode: EllipsisEnd, AssignTo: &prewarmStatus, TextColor: muted, Text: localText("Wi-Fi Direct · ожидание")}),
-				row(Label{Text: "Windows", Font: title, TextColor: blue}, HSpacer{}, PushButton{MinSize: Size{Height: 33}, Text: languageLabel(), OnClicked: func() { chooseLanguage(m) }}),
-				Label{EllipsisMode: EllipsisEnd, AssignTo: &memory, TextColor: muted, Text: ramMB()},
-				CheckBox{MinSize: Size{Height: 34}, AssignTo: &hide, Text: localText("Скрывать текст во всплывающих уведомлениях"), Checked: !fileExists(path + ".preview")},
-				Label{EllipsisMode: EllipsisEnd, AssignTo: &toastMode, TextColor: muted, Text: localText("Настраиваю верхнюю панель…")},
-				PushButton{Name: "primary", MinSize: Size{Height: 36}, Text: localText("Внешний вид верхней панели"), OnClicked: func() {
-					appearanceDialog(m, func(v panelAppearance, preview bool) {
-						appearance = v
-						if pop != nil {
-							pop.applyAppearance()
-						}
-						var cursor win.POINT
-						win.GetCursorPos(&cursor)
-						if zone != nil {
-							if zone.visible {
-								zone.work = panelWork(cursor)
-							}
-							zone.dirty = true
-						}
-						if edge != nil {
-							edge.bg, edge.ink, edge.secondary, edge.highlight = v.Background, v.Text, v.muted(), v.Accent
-							if edge.active != nil {
-								edge.work = panelWork(cursor)
-							}
-							edge.dirty = true
-							now := time.Now()
-							if preview && (zone == nil || !zone.busy && !zone.visible) && (pop == nil || !pop.win.Visible()) && (edge.active == nil || edge.compact && len(edge.unread) == 0 || edge.active == &edge.demo) {
-								if edge.active != &edge.demo {
-									edge.demo = edgeEvent{Note: Note{App: "Nexora", Title: localText("Предпросмотр"), Body: localText("Настройка внешнего вида")}, status: true}
-									edge.start(&edge.demo, now)
-								}
-								edge.until = now.Add(24 * time.Hour)
-							}
-							if !preview && edge.active == &edge.demo {
-								edge.retreat(now)
-							}
-							edge.tick(now)
-						}
-					})
-				}},
-				PushButton{MinSize: Size{Height: 33}, Text: localText("Проверить верхнюю панель"), OnClicked: func() {
-					if edge != nil {
-						edge.statusLine(localText("Проверка связи · локальный тест"))
-					} else if pop != nil {
-						pop.openHistory()
-					} else {
-						toastMode.SetText(localText("Верхняя панель недоступна · история в основном окне"))
-					}
-				}},
-				CheckBox{MinSize: Size{Height: 34}, AssignTo: &autostart, Text: localText("Запускать в трее при входе в Windows"), Checked: startupChecked},
-				CheckBox{MinSize: Size{Height: 34}, AssignTo: &indicatorEnabled, Text: localText("Постоянный индикатор связи в панели"), Checked: !fileExists(path + ".indicator-off")},
-				TextLabel{MinSize: Size{Width: 180}, TextColor: muted, Text: localText("История хранится в памяти до выхода. Модель телефона определяется автоматически.")}, VSpacer{},
-			}},
+					}}), action("Сохранить", "outlined", 114, saveIP)),
+					CheckBox{Alignment: AlignHNearVCenter, MinSize: Size{Width: 310, Height: 34}, AssignTo: &prewarmEnabled, Text: localText("Готовить Wi-Fi Direct заранее"), Checked: !fileExists(path + ".direct-warm-off")},
+					row(action("Диагностика", "outlined", 126, diagnostics), action("Сбросить связь", "danger", 144, pairReset))),
+				card(section("Браузер"), action("Расширение Chrome и Edge", "outlined", 245, func() { showBrowserSetup(m) })), VSpacer{}),
+			column(
+				card(section("Верхняя панель"),
+					row(action("Внешний вид", "primary", 136, appearanceSettings), action("Проверить", "outlined", 112, testOverlay)),
+					CheckBox{Alignment: AlignHNearVCenter, MinSize: Size{Width: 305, Height: 34}, AssignTo: &indicatorEnabled, Text: localText("Показывать индикатор связи"), Checked: !fileExists(path + ".indicator-off")},
+					CheckBox{Alignment: AlignHNearVCenter, MinSize: Size{Width: 305, Height: 34}, AssignTo: &hide, Text: localText("Скрывать текст уведомлений"), Checked: !fileExists(path + ".preview")},
+					info(&toastMode, "Настраиваю верхнюю панель…"), action("Показать область передачи", "outlined", 235, showZone)),
+				card(section("Приложение"),
+					CheckBox{Alignment: AlignHNearVCenter, MinSize: Size{Width: 310, Height: 34}, AssignTo: &autostart, Text: localText("Автозапуск в трее"), Checked: startupChecked},
+					row(action(languageLabel(), "outlined", 165, func() { chooseLanguage(m) }), HSpacer{}, Label{Text: "1.2.1", TextColor: muted})), VSpacer{}),
 		}},
 	}}).Create()
 	if e != nil {
@@ -615,6 +785,15 @@ func runUI(s *Server, reset func(), bt windows.Handle) {
 	}
 	defer m.Dispose()
 	mdStyleMain(m)
+	m.VisibleChanged().Attach(func() {
+		if m.Visible() {
+			m.Hide()
+		}
+	})
+	// Repaint after Walk applies the final bounds of a newly shown page.
+	for _, page := range []*walk.Composite{home, preferences} {
+		page.BoundsChanged().Attach(func() { syncUI(redraw) })
+	}
 	appIcon := walk.IconInformation()
 	if ico, err := walk.NewIconFromResourceId(1); err == nil {
 		appIcon = ico
@@ -639,7 +818,7 @@ func runUI(s *Server, reset func(), bt windows.Handle) {
 			edge.tick(now)
 		}
 	}
-	indicatorEnabled.Clicked().Attach(func() {
+	applyIndicator := func() {
 		if indicatorEnabled.Checked() {
 			os.Remove(path + ".indicator-off")
 		} else {
@@ -647,9 +826,9 @@ func runUI(s *Server, reset func(), bt windows.Handle) {
 		}
 		_, online := s.radioInfo()
 		updateConnection(online && (listening.Load() || s.lanActive()))
-	})
+	}
+	indicatorEnabled.Clicked().Attach(applyIndicator)
 
-	tabs.SetCurrentIndex(0)
 	// Existing startup opt-in refreshed by startup(nil); unchecked stays unchecked.
 	s.mu.Lock()
 	s.proximity.enabled = true
@@ -667,7 +846,7 @@ func runUI(s *Server, reset func(), bt windows.Handle) {
 	go func() { defer close(scanDone); bleScanner.run(nearCtx, s) }()
 	prewarmDone := make(chan struct{})
 	go func() { defer close(prewarmDone); nearPublisher.loop(nearCtx, s) }()
-	prewarmEnabled.Clicked().Attach(func() {
+	applyPrewarm := func() {
 		on := prewarmEnabled.Checked()
 		s.mu.Lock()
 		s.prewarmEnabled = on
@@ -677,7 +856,8 @@ func runUI(s *Server, reset func(), bt windows.Handle) {
 		} else {
 			os.WriteFile(path+".direct-warm-off", []byte("off"), 0600)
 		}
-	})
+	}
+	prewarmEnabled.Clicked().Attach(applyPrewarm)
 	defer func() {
 		nearCancel()
 		deadline := time.NewTimer(3 * time.Second)
@@ -699,20 +879,10 @@ func runUI(s *Server, reset func(), bt windows.Handle) {
 		defer listenTabs(m, zone, func(link string, done chan bool) { startBatch([]string{link}, false, done) })()
 		zone.enabled = true
 	}
-	linkBox.KeyDown().Attach(func(key walk.Key) {
-		if key == walk.KeyReturn {
-			if v := strings.TrimSpace(linkBox.Text()); validLink(v) {
-				submit([]string{v})
-			} else {
-				video.SetText(localText("Введи ссылку HTTP или HTTPS"))
-			}
-		}
-	})
-
 	if zone != nil {
 		zone.cancel = stopBatch
 	}
-	hide.Clicked().Attach(func() {
+	applyHide := func() {
 		if hide.Checked() {
 			os.Remove(path + ".preview")
 		} else {
@@ -724,15 +894,17 @@ func runUI(s *Server, reset func(), bt windows.Handle) {
 		if edge != nil {
 			edge.setPrivacy(hide.Checked())
 		}
-	})
-	autostart.Clicked().Attach(func() {
+	}
+	hide.Clicked().Attach(applyHide)
+	applyStartup := func() {
 		on := autostart.Checked()
 		checked, err := startup(&on)
 		autostart.SetChecked(checked)
 		if err != nil {
-			walk.MsgBox(m, localText("Автозагрузка"), err.Error(), walk.MsgBoxIconError)
+			dashboardNotice = err.Error()
 		}
-	})
+	}
+	autostart.Clicked().Attach(applyStartup)
 	targets.CurrentIndexChanged().Attach(func() {
 		if changing {
 			return
@@ -768,7 +940,6 @@ func runUI(s *Server, reset func(), bt windows.Handle) {
 	tray.SetToolTip("Nexora")
 	if err := tray.SetVisible(true); err != nil {
 		startInTray = false
-		m.Show()
 	}
 	// Reconcile Walk's cached proposed size with the restored HWND in physical pixels.
 	refreshLayout := func() {
@@ -789,22 +960,308 @@ func runUI(s *Server, reset func(), bt windows.Handle) {
 		}
 		m.RequestLayout()
 	}
-	redraw := func() {
-		if m.Visible() && !win.IsIconic(m.Handle()) {
-			win.RedrawWindow(m.Handle(), nil, 0, win.RDW_INVALIDATE|win.RDW_ERASE|win.RDW_ALLCHILDREN|win.RDW_UPDATENOW)
+	var host dashboardHost
+	var editor panelEditSession
+	var recent []string
+	var receivingNow bool
+	var confirmedExit func()
+	optout := filepath.Join(appDir(), "manual-updates")
+	updates := updateStatus{Auto: !fileExists(optout)}
+	updateBlocked := func() bool {
+		if busy || receivingNow || editor.active || shuttingDown.Load() || !s.mu.TryLock() {
+			return true
+		}
+		defer s.mu.Unlock()
+		return s.upload != nil
+	}
+	record := func(name string) {
+		recent = append([]string{time.Now().Format("15:04") + "   " + name}, recent...)
+		recent = recent[:min(len(recent), 100)]
+	}
+	endPreview := func() {
+		if v, ok := editor.finish(false, appearance); ok {
+			applyAppearance(v, false)
 		}
 	}
-	restore := func() {
+	dispatch := func(req dashboardRequest) dashboardResponse {
+		a := [3]string{req.Action, req.Value, req.ID}
+		r := dashboardResponse{Seq: req.Seq}
+		fail := func(err error) {
+			if err != nil {
+				r.Error = err.Error()
+			}
+		}
+		notice := func(s string) { r.Result = s }
+		panelResult := func(v panelAppearance, mode int) map[string]any {
+			return map[string]any{"config": v, "image": dashboardPanelImage(v, mode)}
+		}
+		switch a[0] {
+		case "file":
+			if !busy && filepath.IsAbs(a[1]) {
+				if f, err := os.Stat(a[1]); err == nil && f.Mode().IsRegular() {
+					submit([]string{a[1]})
+				} else {
+					r.Error = localText("Не удалось открыть файл")
+				}
+			}
+		case "clip":
+			if !busy {
+				sendClip()
+			}
+		case "url":
+			if !busy && len(a[1]) <= 4096 {
+				linkBox.SetText(a[1])
+				sendURL()
+			}
+		case "cancel":
+			stopBatch()
+		case "abort":
+			cancelUpload()
+		case "folder":
+			openReceived()
+		case "link":
+			openLink()
+		case "clear":
+			clear()
+		case "reply":
+			for _, n := range notes {
+				if n.ID == a[2] && len([]rune(a[1])) <= 1000 {
+					msg, _ := sendReply(n.ID, a[1])
+					feedback.SetText(msg)
+					break
+				}
+			}
+		case "ip":
+			if len(a[1]) <= 15 {
+				old := lanIPBox.Text()
+				lanIPBox.SetText(strings.TrimSpace(a[1]))
+				if err := saveIPValue(); err != nil {
+					lanIPBox.SetText(old)
+					s.setLANHint(old)
+					fail(err)
+				} else {
+					notice(localText("Адрес сохранён. Nexora повторит подключение."))
+				}
+			}
+		case "lan", "bt":
+			v, err := dashboardQR(s, a[0] == "lan")
+			fail(err)
+			if err == nil {
+				r.Result = v
+			}
+		case "bluetooth_settings":
+			launch("ms-settings:bluetooth")
+		case "reset":
+			if busy || receivingNow {
+				r.Error = localText("Дождись завершения передачи")
+				break
+			}
+			reset()
+			clear()
+			lanIPBox.SetText("")
+			notice(localText("Связь сброшена. Подключи телефон снова."))
+		case "diag":
+			r.Result = map[string]any{"lines": []string{nearStatus, wakeStatus, prewarmStatus, ramMB()}, "trace": s.diagnostics(), "direct": directDiagnostic()}
+		case "test_network":
+			testNetwork()
+		case "renderer_info", "renderer_set":
+			if edge == nil {
+				r.Error = localText("Верхняя панель недоступна")
+				break
+			}
+			if a[0] == "renderer_set" && (a[1] == "gpu" || a[1] == "cpu") {
+				fail(edge.setRenderer(a[1] == "gpu"))
+			}
+			r.Result = edge.rendererInfo()
+		case "update_releases":
+			if !launch(releasePage) {
+				r.Error = localText("Не удалось открыть файл")
+			}
+		case "update_check":
+			updates.check(syncUI)
+		case "update_auto":
+			if updates.Auto {
+				fail(os.WriteFile(optout, []byte("manual"), 0600))
+			} else {
+				fail(os.Remove(optout))
+			}
+			updates.Auto = !fileExists(optout)
+			if updates.Auto {
+				updates.check(syncUI)
+			}
+		case "update_install":
+			updates.install(a[1], syncUI, updateBlocked, confirmedExit)
+		case "panel_visibility":
+			if editor.active {
+				previewPaused = a[1] == "hidden"
+				applyAppearance(appearance, true)
+			}
+		case "panel_begin":
+			previewPaused = false
+			v := editor.begin(appearance)
+			sampleMode = 1
+			applyAppearance(v, true)
+			themes := make([]string, 0, len(glassPresets))
+			for _, p := range glassPresets {
+				themes = append(themes, p.name)
+			}
+			r.Result = map[string]any{"config": v, "themes": themes, "monitors": dashboardMonitors(v), "image": dashboardPanelImage(v, 1)}
+		case "panel_live", "panel_preview", "panel_preset", "panel_reset", "panel_save":
+			if !editor.active {
+				r.Error = "Nexora: panel editor is closed"
+				break
+			}
+			v, err := decodePanelDraft(a[1])
+			if err != nil {
+				fail(err)
+				break
+			}
+			mode := sampleMode
+			if a[0] == "panel_preset" {
+				v = applyPreset(v, a[2])
+				if v.Theme == "Adaptive" {
+					v = systemAdaptive(v)
+				}
+			} else if a[0] == "panel_reset" {
+				v = orbitDefault()
+			} else {
+				mode, _ = strconv.Atoi(a[2])
+				mode = max(0, min(5, mode))
+			}
+			if a[0] == "panel_save" {
+				if err := writePanelAppearance(panelPath(), v); err != nil {
+					fail(err)
+					break
+				}
+				editor.finish(true, v)
+				applyAppearance(v, false)
+				notice(localText("Сохранено"))
+			} else {
+				sampleMode = mode
+				applyAppearance(v, true)
+				if a[0] == "panel_live" {
+					return r
+				}
+				r.Result = panelResult(v, mode)
+			}
+		case "panel_cancel":
+			endPreview()
+		case "test":
+			testOverlay()
+		case "zone":
+			showZone()
+		case "browser_prepare":
+			err := installTabs()
+			fail(err)
+			if err == nil {
+				r.Result = filepath.Join(appDir(), extensionDir)
+			}
+		case "browser_copy", "browser_open", "browser_folder":
+			dir := filepath.Join(appDir(), extensionDir)
+			if a[0] == "browser_folder" {
+				if !launch(dir) {
+					r.Error = localText("Не удалось открыть папку загрузок.")
+				}
+				break
+			}
+			err := walk.Clipboard().SetText(dir)
+			fail(err)
+			if err != nil {
+				break
+			}
+			if a[0] == "browser_open" {
+				i := 0
+				if a[1] == "edge" {
+					i = 1
+				}
+				b := supportedBrowsers[i]
+				exe := browserExecutable(b)
+				if exe == "" {
+					r.Error = fmt.Sprintf(localText("%s не найден. Открой вручную: %s"), b.name, b.page)
+					break
+				}
+				cmd := exec.Command(exe, b.page)
+				cmd.Dir = filepath.Dir(exe)
+				if err = cmd.Start(); err != nil {
+					fail(err)
+					break
+				}
+				cmd.Process.Release()
+			}
+			notice(localText("Путь скопирован. Вставь его в окно выбора папки."))
+		case "language":
+			if a[1] != "ru" && a[1] != "en" {
+				break
+			}
+			err := os.MkdirAll(filepath.Dir(languagePath()), 0700)
+			if err == nil {
+				err = replaceFile(languagePath(), []byte(a[1]))
+			}
+			fail(err)
+			if err == nil {
+				savedLanguage = a[1]
+			}
+		case "toggle":
+			if c := map[string]*walk.CheckBox{"hide": hide, "auto": autostart, "indicator": indicatorEnabled, "direct": prewarmEnabled}[a[1]]; c != nil && c.Enabled() {
+				c.SetChecked(!c.Checked())
+				switch a[1] {
+				case "hide":
+					applyHide()
+				case "auto":
+					applyStartup()
+				case "indicator":
+					applyIndicator()
+				case "direct":
+					applyPrewarm()
+				}
+			}
+		case "dashboard_hidden":
+			if editor.active {
+				endPreview()
+				host.navigate("settings")
+			}
+			// Closing child needs only its acknowledgment, not a full state snapshot.
+			return r
+		case "notice_clear":
+			dashboardNotice = ""
+		case "exit_confirm":
+			if confirmedExit != nil {
+				confirmedExit()
+			}
+		}
+		var cards [][5]string
+		ids := map[string]bool{}
+		for _, n := range notes {
+			ids[n.ID] = true
+		}
+		for _, n := range allNotes {
+			id := ""
+			if ids[n.ID] {
+				id = n.ID
+			}
+			cards = append(cards, [5]string{n.App, n.Title, n.Body, time.UnixMilli(n.Time).Local().Format("15:04"), id})
+			if len(cards) >= 100 {
+				break
+			}
+		}
+		s.mu.Lock()
+		bound := s.identity.Install != ""
+		s.mu.Unlock()
+		r.State = map[string]any{"update": updates, "en": uiEnglish, "language": savedLanguage, "status": status.Text(), "online": statusDot.TextColor() == mdColor(mdSuccess), "cards": cards, "recent": recent, "link": phoneLink, "progress": video.Text(), "incoming": uploadStatus.Text(), "busy": busy, "receiving": receivingNow, "feedback": feedback.Text(), "clipboard": clipboardStatus.Text(), "ip": lanIPBox.Text(), "lan": s.lanActive(), "bound": bound, "hide": hide.Checked(), "direct": prewarmEnabled.Checked(), "indicator": indicatorEnabled.Checked(), "auto": autostart.Checked(), "notice": dashboardNotice, "navigation": host.navigation, "route": host.route}
+		return r
+	}
+	showDashboard := func(route string) {
 		if shuttingDown.Load() {
 			return
 		}
-		m.Show()
-		win.ShowWindow(m.Handle(), win.SW_RESTORE)
-		win.SetForegroundWindow(m.Handle())
-		refreshLayout()
-		redraw()
-		syncUI(redraw)
+		host.open(route, syncUI, dispatch, endPreview, func() {
+			// A startup failure cannot resurrect the legacy window.
+			dialog(localText("Не удалось открыть Nexora. Проверь Microsoft Edge WebView2 Runtime и щёлкни по значку Nexora в трее, чтобы повторить запуск."), 16)
+		})
 	}
+	restore := func() { showDashboard("") }
+	defer host.stop()
+
 	var popErr error
 	pop, popErr = newNotificationPopup(m, func(id, text string) (string, bool) {
 		message, ok := sendReply(id, text)
@@ -885,28 +1342,7 @@ func runUI(s *Server, reset func(), bt windows.Handle) {
 	})
 	openNotes := walk.NewAction()
 	openNotes.SetText(localText("Уведомления"))
-	openNotes.Triggered().Attach(func() {
-		if pop != nil {
-			if edge != nil && edge.active != nil && !pop.win.Visible() {
-				pop.work = edge.work
-				ratio := edge.frameScale / (float64(max(96, int(win.GetDpiForWindow(edge.hwnd)))) / 96)
-				pop.sourceW, pop.sourceH = edge.contour.w*ratio, edge.contour.h*ratio
-				pop.sourceBadge = edge.compact
-				pop.fromPlayer = edge.active == &edge.player && !edge.compact
-				if !edge.compact {
-					pop.sourceEvent = edge.active
-				}
-				pop.openHistory()
-				edge.dismiss()
-			} else {
-				pop.openHistory()
-			}
-			win.SetForegroundWindow(pop.win.Handle())
-		} else {
-			tabs.SetCurrentIndex(0)
-			restore()
-		}
-	})
+	openNotes.Triggered().Attach(func() { showDashboard("home") })
 	tray.ContextMenu().Actions().Add(openNotes)
 	if edge != nil {
 		showPlayer := walk.NewAction()
@@ -923,23 +1359,26 @@ func runUI(s *Server, reset func(), bt windows.Handle) {
 			}
 		})
 		tray.ContextMenu().Actions().Add(showPlayer)
+		rendererMenu := walk.NewAction()
+		rendererMenu.SetText(localText("Графика верхней панели…"))
+		rendererMenu.Triggered().Attach(func() { showDashboard("graphics") })
+		tray.ContextMenu().Actions().Add(rendererMenu)
 	}
 	browserSetup := walk.NewAction()
 	browserSetup.SetText(localText("Расширение Chrome и Edge"))
-	browserSetup.Triggered().Attach(func() { showBrowserSetup(m) })
+	browserSetup.Triggered().Attach(func() { showDashboard("browser") })
 	tray.ContextMenu().Actions().Add(browserSetup)
 	quick = walk.NewAction()
 	quick.SetText(localText("Передача файлов и ссылок"))
 	quick.Triggered().Attach(func() {
-		tabs.SetCurrentIndex(1)
-		restore()
+		showDashboard("home")
 	})
 	tray.ContextMenu().Actions().Add(quick)
 	clipAction := walk.NewAction()
 	clipAction.SetText(localText("Отправить буфер на телефон"))
 	clipAction.Triggered().Attach(sendClip)
 	tray.ContextMenu().Actions().Add(clipAction)
-	requestExit := func() {
+	requestExit := func(confirmed bool) {
 		if shuttingDown.Load() {
 			return
 		}
@@ -948,11 +1387,9 @@ func runUI(s *Server, reset func(), bt windows.Handle) {
 			receiving = s.upload != nil
 			s.mu.Unlock()
 		}
-		if busy || receiving {
-			restore()
-			if walk.MsgBox(m, "Nexora", localText("Передача ещё выполняется. Отменить её и закрыть приложение?"), walk.MsgBoxYesNo|walk.MsgBoxIconQuestion) != walk.DlgCmdYes {
-				return
-			}
+		if !confirmed && (busy || receiving) {
+			showDashboard("exit")
+			return
 		}
 		if !shuttingDown.CompareAndSwap(false, true) {
 			return
@@ -986,7 +1423,22 @@ func runUI(s *Server, reset func(), bt windows.Handle) {
 	}
 	exit := walk.NewAction()
 	exit.SetText(localText("Выйти"))
-	exit.Triggered().Attach(requestExit)
+	confirmedExit = func() { requestExit(true) }
+	go cleanStaging()
+	var checkLater func()
+	checkLater = func() {
+		syncUI(func() {
+			if shuttingDown.Load() {
+				return
+			}
+			if updates.Auto {
+				updates.check(syncUI)
+			}
+			time.AfterFunc(6*time.Hour, checkLater)
+		})
+	}
+	time.AfterFunc(6*time.Second, checkLater)
+	exit.Triggered().Attach(func() { requestExit(false) })
 	tray.ContextMenu().Actions().Add(exit)
 	var redrawTimer *time.Timer
 	defer func() {
@@ -1007,7 +1459,7 @@ func runUI(s *Server, reset func(), bt windows.Handle) {
 		}
 		redrawTimer = time.AfterFunc(80*time.Millisecond, func() { syncUI(func() { refreshLayout(); redraw() }) })
 	})
-	m.Closing().Attach(func(prevent *bool, reason walk.CloseReason) { *prevent = true; requestExit() })
+	m.Closing().Attach(func(prevent *bool, reason walk.CloseReason) { *prevent = true; requestExit(false) })
 
 	s.mu.Lock()
 	s.clipboard = func(v string) {
@@ -1024,15 +1476,40 @@ func runUI(s *Server, reset func(), bt windows.Handle) {
 	}
 	s.uploadProgress = func(msg string, active bool) {
 		syncUI(func() {
+			receivingNow = active
 			uploadStatus.SetText(msg)
-			cancelReceiveButton.SetEnabled(active)
+			cancelReceiveButton.SetVisible(active)
 			if edge != nil {
 				edge.uploadStatus(msg, active)
 			}
 		})
 	}
+	checkingFiles := false
+	scanFiles := func() {
+		if checkingFiles {
+			return
+		}
+		snapshot := receivedSnapshot(allNotes)
+		if len(snapshot) == 0 {
+			return
+		}
+		checkingFiles = true
+		go func() {
+			checked := make([]Note, len(snapshot))
+			for i, n := range snapshot {
+				checked[i], _ = checkReceived(n)
+			}
+			syncUI(func() {
+				checkingFiles = false
+				for i, n := range snapshot {
+					applyFiles(n, checked[i])
+				}
+			})
+		}()
+	}
 	s.uploadNotice = func(name, path, batch string) {
 		syncUI(func() {
+			record(name)
 			uploadStatus.SetText(localText("Получено: ") + name)
 			id := "received-" + batch
 			if batch == "" {
@@ -1048,9 +1525,22 @@ func runUI(s *Server, reset func(), bt windows.Handle) {
 					}
 				}
 			}
-			n := receivedFileNote(allNotes, id, name, time.Now().UnixMilli())
+			n := addReceived(allNotes, id, path, time.Now().UnixMilli())
 			allNotes = mergeNotification(allNotes, n)
-			action := func() { launch(uploadFolder) }
+			refreshLog()
+			watchFolder()
+			action := func() {
+				idx := selectedNoteIndex(allNotes, id)
+				if idx < 0 {
+					return
+				}
+				old := allNotes[idx]
+				next, exists := checkReceived(old)
+				applyFiles(old, next)
+				if exists {
+					openReceived()
+				}
+			}
 			if pop != nil {
 				pop.update(allNotes, notes, hide.Checked(), n.ID)
 				pop.setAction(n.ID, action)
@@ -1063,7 +1553,9 @@ func runUI(s *Server, reset func(), bt windows.Handle) {
 	s.mu.Unlock()
 	s.share = func(link string) {
 		syncUI(func() {
+			record(link)
 			phoneLink = link
+			linkAction.SetEnabled(validLink(link))
 			received.SetText(link)
 			n := Note{ID: fmt.Sprintf("link-%d", time.Now().UnixNano()), App: "Nexora", Title: localText("Получена ссылка"), Body: link, Time: time.Now().UnixMilli()}
 			allNotes = mergeNotification(allNotes, n)
@@ -1082,6 +1574,51 @@ func runUI(s *Server, reset func(), bt windows.Handle) {
 		})
 	}
 	var last string
+	s.dismissNotes = func(ids map[string]bool) {
+		syncUI(func() {
+			oldCount := len(allNotes)
+			allNotes = withoutDismissed(allNotes, ids)
+			notes = withoutDismissed(notes, ids)
+			if ids[selected] {
+				selected = ""
+			}
+			if ids[pending] {
+				pending = ""
+				feedback.SetText("")
+			}
+			for id := range ids {
+				delete(pendingPopup, id)
+			}
+			if edge != nil {
+				edge.phoneDismissed(ids, allNotes)
+			}
+			if pop != nil {
+				// Closing and refreshing can both save a draft. Revoke the reply first.
+				pop.active = notes
+				if pop.removing != "" && ids[pop.removing] {
+					pop.removing = ""
+				}
+				if pop.sourceEvent != nil && ids[pop.sourceEvent.ID] {
+					pop.sourceEvent = nil
+				}
+				if pop.win.Visible() && !pop.history && ids[pop.selected] {
+					pop.hide()
+				}
+				for id := range ids {
+					delete(pop.drafts, id)
+					delete(pop.pending, id)
+					delete(pop.results, id)
+				}
+			}
+			if oldCount != len(allNotes) {
+				refreshLog()
+				refresh()
+			}
+			if edge != nil {
+				edge.tick(time.Now())
+			}
+		})
+	}
 	s.send = func(n Note) {
 		syncUI(func() {
 			last = time.Now().Format("15:04:05")
@@ -1212,6 +1749,7 @@ func runUI(s *Server, reset func(), bt windows.Handle) {
 				wakeText = localText("ожидание подключения")
 			}
 			syncUI(func() {
+				scanFiles()
 				if p.enabled {
 					if p.nearby(now) && nearPublisher.label() == "" && !idle {
 						if why := directReason(b, ok); why != "" {
@@ -1220,19 +1758,17 @@ func runUI(s *Server, reset func(), bt windows.Handle) {
 					}
 				}
 				if s.lanActive() {
-					nearStatus.SetText(localText("Локальная сеть · Wi-Fi / Ethernet"))
-					prewarmStatus.SetText(localText("Wi-Fi Direct не используется"))
-					wakeStatus.SetText(localText("Bluetooth не используется"))
-					prewarmEnabled.SetEnabled(false)
+					nearStatus = localText("Локальная сеть · Wi-Fi / Ethernet")
+					prewarmStatus = localText("Wi-Fi Direct не используется")
+					wakeStatus = localText("Bluetooth не используется")
+					prewarmEnabled.SetVisible(false)
 				} else {
-					nearStatus.SetText(proximityText)
-					prewarmStatus.SetText("Wi-Fi Direct · " + nearPublisher.label())
-					wakeStatus.SetText("GATT · " + wakeText)
-					prewarmEnabled.SetEnabled(true)
+					nearStatus = proximityText
+					prewarmStatus = "Wi-Fi Direct · " + nearPublisher.label()
+					wakeStatus = "GATT · " + wakeText
+					prewarmEnabled.SetVisible(true)
 				}
-				if memory != nil && m.Visible() {
-					memory.SetText(ramMB())
-				}
+
 				updateConnection((listening.Load() || s.lanActive()) && ok)
 				if pop != nil {
 					v := s.mediaInfo()
@@ -1273,31 +1809,23 @@ func runUI(s *Server, reset func(), bt windows.Handle) {
 			})
 		}
 	}()
-	if startInTray {
-		m.Hide()
-	} else {
-		m.Show()
-		refreshLayout()
-		syncUI(redraw)
+	if startupErr != nil {
+		dashboardNotice = startupErr.Error()
+	}
+	if tabsError != nil {
+		dashboardNotice = tabsError.Error()
+	}
+	if !startInTray {
 		s.mu.Lock()
 		unbound := s.identity.Install == ""
 		s.mu.Unlock()
-		if startupErr != nil {
-			walk.MsgBox(m, localText("Автозагрузка"), startupErr.Error(), walk.MsgBoxIconError)
-		}
-		if tabsError != nil {
-			walk.MsgBox(m, localText("Расширение браузера"), tabsError.Error(), walk.MsgBoxIconError)
-		}
+		route := "home"
 		if unbound {
-			m.Show()
-			displayQR(m, s, bt == 0 || s.lanActive())
+			route = "settings"
 		}
-		if len(os.Args) > 1 && os.Args[1] == "--installed" && tabsError == nil {
-			if walk.MsgBox(m, localText("Расширение браузера"), localText("Настроить расширение Chrome или Edge сейчас?"), walk.MsgBoxYesNo|walk.MsgBoxIconQuestion) == walk.DlgCmdYes {
-				showBrowserSetup(m)
-			}
-		}
+		syncUI(func() { showDashboard(route) })
 	}
+
 	m.Run()
 	shuttingDown.Store(true)
 	nearCancel()

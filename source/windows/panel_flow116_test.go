@@ -84,3 +84,30 @@ func TestMediaArtworkAndVolumeBoundaries(t *testing.T) {
 		t.Fatal("stale")
 	}
 }
+
+func TestMediaCoverAck(t *testing.T) {
+	var b bytes.Buffer
+	jpeg.Encode(&b, image.NewRGBA(image.Rect(0, 0, 96, 96)), nil)
+	good := base64.StdEncoding.EncodeToString(b.Bytes())
+	m := mediaSnapshot{Session: "12345678-1234-1234-1234-123456789abc", Cover: good, CoverID: "aaaaaaaa-1111-2222-3333-444444444444"}
+	s := &Server{}
+	s.updateMedia(m)
+	if s.mediaReply(map[string]string{})["CoverAck"] != m.CoverID {
+		t.Fatal("no ACK")
+	}
+	m.Cover = ""
+	s.updateMedia(m)
+	if s.media.Cover != good {
+		t.Fatal("lost art on heartbeat")
+	}
+	m.Session = "abcdef12-1234-1234-1234-123456789abc"
+	s.updateMedia(m)
+	if s.media.Cover != "" || s.mediaReply(map[string]string{})["CoverAck"] != "" {
+		t.Fatal("stale session")
+	}
+	m.Cover = "invalid"
+	s.updateMedia(m)
+	if s.mediaReply(map[string]string{})["CoverAck"] != "" {
+		t.Fatal("invalid image cached")
+	}
+}

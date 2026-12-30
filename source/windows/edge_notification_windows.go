@@ -19,6 +19,14 @@ import (
 )
 
 type edgeNotice struct {
+	previewMode             int
+	previewVisible          bool
+	previewShape            islandMotion
+	shadow                  shadowWindow
+	closingApps             []Note
+	closingCount            int
+	gpu                     panelGPU
+	stats                   renderStats
 	pointer                 panelPointer
 	noticeTitle, noticeBody win.HFONT
 	playerVisibility
@@ -125,7 +133,7 @@ func edgeNoticeProc(hwnd win.HWND, msg uint32, wParam, lParam uintptr) uintptr {
 			e.pressedContour, e.pressedMid, e.pressedScale = e.contour, e.mid, e.frameScale
 			win.SetCapture(hwnd)
 			e.dirty = true
-			e.zone.noticeAnimating.Store(true)
+			e.zone.requestNotice()
 			e.tick(now)
 		}
 		return 0
@@ -143,7 +151,7 @@ func edgeNoticeProc(hwnd win.HWND, msg uint32, wParam, lParam uintptr) uintptr {
 				e.mediaOldHover, e.mediaHover = e.mediaHover, a
 				e.mediaHoverAt = now
 				e.dirty = true
-				e.zone.noticeAnimating.Store(true)
+				e.zone.requestNotice()
 			}
 			if e.press.held {
 				e.mediaDrag = a
@@ -165,7 +173,7 @@ func edgeNoticeProc(hwnd win.HWND, msg uint32, wParam, lParam uintptr) uintptr {
 		if e.press.held {
 			x, y := point(false)
 			e.press.move(now, e.hit(x, y, true), e.zone.reduce)
-			e.zone.noticeAnimating.Store(true)
+			e.zone.requestNotice()
 			e.dirty = true
 		}
 		return 0
@@ -198,7 +206,7 @@ func edgeNoticeProc(hwnd win.HWND, msg uint32, wParam, lParam uintptr) uintptr {
 				}
 			}
 			e.dirty = true
-			e.zone.noticeAnimating.Store(true)
+			e.zone.requestNotice()
 			e.tick(now)
 		}
 		return 0
@@ -209,7 +217,7 @@ func edgeNoticeProc(hwnd win.HWND, msg uint32, wParam, lParam uintptr) uintptr {
 			e.press.cancel(now, e.zone.reduce)
 			e.pressed = nil
 			e.dirty = true
-			e.zone.noticeAnimating.Store(true)
+			e.zone.requestNotice()
 		}
 		if msg == win.WM_CANCELMODE {
 			win.ReleaseCapture()
@@ -243,18 +251,13 @@ func newEdgeNotice(z *dropZone, p *notificationPopup) (*edgeNotice, error) {
 		}
 		noticeClassReady = true
 	}
-	e.hwnd = win.CreateWindowEx(win.WS_EX_TOOLWINDOW|win.WS_EX_LAYERED|win.WS_EX_NOACTIVATE, &noticeClassName[0],
-		windows.StringToUTF16Ptr(localText("Nexora · Новое уведомление")), win.WS_POPUP, 0, 0, noticeSurfaceWidth, noticeSurfaceHeight, 0, 0, instance, nil)
+	e.hwnd = e.makePanelWindow(win.WS_EX_LAYERED)
 	if e.hwnd == 0 {
 		return nil, fmt.Errorf(localText("создание окна уведомлений: %d"), win.GetLastError())
 	}
-	noticeWindows[e.hwnd] = e
-	// DWM must not add its own rounded corners to the attached silhouette.
-	corner := uint32(1)
-	windows.NewLazySystemDLL("dwmapi.dll").NewProc("DwmSetWindowAttribute").Call(uintptr(e.hwnd), 33, uintptr(unsafe.Pointer(&corner)), 4)
-	noBorder := uint32(0xfffffffe)
-	windows.NewLazySystemDLL("dwmapi.dll").NewProc("DwmSetWindowAttribute").Call(uintptr(e.hwnd), 34, uintptr(unsafe.Pointer(&noBorder)), 4)
-	win.SetWindowPos(e.hwnd, win.HWND_TOPMOST, 0, 0, 0, 0, win.SWP_NOSIZE|win.SWP_NOMOVE|win.SWP_NOACTIVATE)
+	if !fileExists(softwareFlag()) {
+		e.switchRenderer(true)
+	}
 	p.syncHistory = func(rows []Note, actions map[string]func()) {
 		e.unread = historyEdgeEvents(e.unread, rows, actions)
 		if e.pending != nil && e.pending.persistent && selectedNoteIndex(rows, e.pending.ID) < 0 {
@@ -300,6 +303,16 @@ func newEdgeNotice(z *dropZone, p *notificationPopup) (*edgeNotice, error) {
 		e.withPaintLayer(l, ratio, func() { e.paintCard(a, mid/ratio, w/ratio, h/ratio, opacity, time.Now()) })
 	}
 	z.returnFrame = p.returnFrame
+	z.drawReturn = func(l *edgeLayer, mid float64, f islandFrame, amount float64) {
+		if amount <= 0 {
+			return
+		}
+		if e.returnFrame(panelLinkVisible()).Card > .5 {
+			p.paintPlayer(l, mid, f.W, f.H, amount, 1)
+		} else {
+			p.paintBadge(l, mid, f.W, f.H, amount, 1)
+		}
+	}
 	p.onCollapsed = func(work win.RECT) { e.resumeCompact(work) }
 	z.noticeReturn = func(work win.RECT) { e.resumeCompact(work) }
 	z.noticeTick = e.tick
@@ -309,6 +322,21 @@ func newEdgeNotice(z *dropZone, p *notificationPopup) (*edgeNotice, error) {
 			return islandFrame{}, false
 		}
 		f, _ := e.motion.sample(time.Now())
+		source := e.active
+		if e.frameScale > 0 {
+			f.W, f.H = e.contour.w, e.contour.h
+		}
+		z.drawSource = func(l *edgeLayer, mid float64, current islandFrame, amount float64) {
+			if amount <= 0 {
+				return
+			}
+			if f.Badge > 0 {
+				p.paintBadge(l, mid, current.W, current.H, amount*f.Badge, 1)
+			}
+			if f.Card > 0 {
+				p.paintSource(l, mid, current.W, current.H, amount*f.Card, 1, source)
+			}
+		}
 		if e.active.progress && e.pending == nil {
 			e.pending = e.active
 			e.pendingAt = time.Now()
@@ -321,11 +349,11 @@ func newEdgeNotice(z *dropZone, p *notificationPopup) (*edgeNotice, error) {
 func (e *edgeNotice) setHover(now time.Time, hot bool) {
 	if e.hover.set(now, hot, e.zone.reduce) {
 		e.dirty = true
-		e.zone.noticeAnimating.Store(true)
+		e.zone.requestNotice()
 	}
 }
 func (e *edgeNotice) hit(x, y float64, pressed bool) bool {
-	if e.active == nil || e.frameAlpha < .12 || ((e.compact && len(e.unread) == 0) && !pressed) {
+	if e.previewVisible || e.active == nil || e.frameAlpha < .12 || ((e.compact && len(e.unread) == 0) && !pressed) {
 		return false
 	}
 	c, mid, scale := e.contour, e.mid, e.frameScale
@@ -374,13 +402,14 @@ func (e *edgeNotice) activate(a *edgeEvent) {
 		if !e.compact {
 			e.popup.sourceEvent = e.active
 		}
+		e.popup.sourceScale = e.frameScale
 		e.popup.sourceW, e.popup.sourceH = e.contour.w, e.contour.h
+		e.dismiss()
 		if len(e.unread) == 0 && e.popup.media.Session != "" {
 			e.popup.openMedia()
 		} else {
 			e.popup.openHistory()
 		}
-		e.dismiss()
 		return
 	}
 	if e.compact && len(e.unread) == 1 {
@@ -400,9 +429,10 @@ func (e *edgeNotice) activate(a *edgeEvent) {
 		if !e.compact {
 			e.popup.sourceEvent = e.active
 		}
+		e.popup.sourceScale = e.frameScale
 		e.popup.sourceW, e.popup.sourceH = e.contour.w, e.contour.h
-		e.popup.openNote(a.ID)
 		e.dismiss()
+		e.popup.openNote(a.ID)
 		return
 	}
 	e.retreat(time.Now())
@@ -421,8 +451,8 @@ func (e *edgeNotice) fonts(dpi int) {
 	}
 	e.normal = makeFont(9, 400)
 	e.bold = makeFont(10, 600)
-	e.noticeTitle = makeFont(12, 600)
-	e.noticeBody = makeFont(11, 400)
+	e.noticeTitle = makeFont(13, 600)
+	e.noticeBody = makeFont(12, 400)
 }
 func (e *edgeNotice) freeFonts() {
 	for _, f := range []win.HFONT{e.noticeTitle, e.noticeBody} {
@@ -604,6 +634,10 @@ func (e *edgeNotice) paintCard(a *edgeEvent, mid, w, h, opacity float64, now tim
 	left := mid - target.W/2
 	reveal := max(0, min(1, min(w/target.W, h/target.H)))
 	y := max(4., (h-target.H)*.32) - 10*(1-reveal)
+	if appearance.Floating && a.Note.Kind != "call" && !a.progress && a.FileCount == 0 && a.action == nil {
+		// Keep the text at full resolution while its baseline settles.
+		y = 1 + 7*(1-islandEase((reveal-.35)/.65))
+	}
 	opacity *= smoothStep((reveal - .35) / .50)
 	title, body := noticeText(a.Note, e.privacy && !a.status)
 	x := left + 70
@@ -622,7 +656,7 @@ func (e *edgeNotice) paintCard(a *edgeEvent, mid, w, h, opacity float64, now tim
 		return
 	}
 	if a.progress {
-		e.paintApp(Note{App: localText("Файлы"), FileCount: 1}, left+17, y+18, 42, opacity)
+		e.paintApp(Note{App: localText("Файлы"), FileCount: 1}, left+17, y+14, 42, opacity)
 		e.text(a.Title, true, e.ink, x, y+8, target.W-168, 26, opacity, win.DT_LEFT)
 		n := islandProgress(a.Body)
 		if n >= 0 {
@@ -642,10 +676,12 @@ func (e *edgeNotice) paintCard(a *edgeEvent, mid, w, h, opacity float64, now tim
 			seg := bw * .26
 			l.box(x+seg/2+(bw-seg)*phase, y+45, seg, 9, 4.5, e.highlight, opacity)
 		}
-		e.text(a.Body, false, e.secondary, x, y+53, bw, 20, opacity, win.DT_LEFT)
+
 		if e.cancelUpload != nil {
-			l.box(left+target.W-32, y+40, 30, 30, 11, appearance.button(), opacity)
-			e.text("×", true, e.ink, left+target.W-47, y+24, 30, 30, opacity, win.DT_CENTER)
+			size := 30 + 2*e.controlHover - 4*e.controlPress
+			color := edgeTint(appearance.button(), e.ink, .12*e.controlHover+.14*e.controlPress)
+			l.box(left+target.W-32, y+35, size, size, 11, color, opacity)
+			e.text("×", true, e.ink, left+target.W-47, y+20, 30, 30, opacity, win.DT_CENTER)
 		}
 		return
 	}
@@ -683,7 +719,9 @@ func (e *edgeNotice) paintCard(a *edgeEvent, mid, w, h, opacity float64, now tim
 		return
 	}
 	e.paintApp(a.Note, left+16, y+18, 40, opacity)
-	l.capsule(left+63, y+38, 1, 38, e.ink, opacity*.23)
+	if !appearance.Floating {
+		l.capsule(left+63, y+38, 1, 38, e.ink, opacity*.23)
+	}
 	// Local source actions are real, explicit click targets, not automatic launches.
 	reserve := 24.
 
@@ -692,10 +730,13 @@ func (e *edgeNotice) paintCard(a *edgeEvent, mid, w, h, opacity float64, now tim
 	}
 	if hasReply(e.popup.active, a.ID) {
 		reserve = 94
+		if appearance.Floating {
+			reserve = 67
+		}
 	}
 	titleReserve := reserve
 	if a.Time > 0 {
-		titleReserve = max(74., reserve)
+		titleReserve = max(82., reserve)
 	}
 	e.drawTextFont(title, e.noticeTitle, e.ink, x, y+12, target.W-70-titleReserve, 26, opacity, win.DT_LEFT)
 	e.drawTextFont(body, e.noticeBody, e.secondary, x, y+40, target.W-70-reserve, 24, opacity, win.DT_LEFT)
@@ -703,10 +744,21 @@ func (e *edgeNotice) paintCard(a *edgeEvent, mid, w, h, opacity float64, now tim
 		l.box(left+target.W-79, y+39, 126, 36, 18, appearance.button(), opacity)
 		e.text(localText("Открыть"), true, e.highlight, left+target.W-142, y+21, 126, 36, opacity, win.DT_CENTER)
 	} else if hasReply(e.popup.active, a.ID) {
+		if appearance.Floating {
+			cx, cy := left+target.W-39, y+35
+			l.box(cx, cy, 38, 38, 19, appearance.button(), opacity)
+			playerGlyph(l.edgeBuffer, "reply", cx, cy, e.highlight, opacity)
+			return
+		}
 		l.box(left+target.W-51, y+39, 72, 34, 17, appearance.button(), opacity)
 		e.text(localText("Ответить"), false, e.highlight, left+target.W-87, y+22, 72, 34, opacity, win.DT_CENTER)
 	} else if a.Time > 0 {
-		e.text(time.UnixMilli(a.Time).Local().Format("15:04"), false, e.secondary, left+target.W-68, y+10, 50, 20, opacity, win.DT_RIGHT)
+		if appearance.Floating {
+			l.box(left+target.W-48, y+24, 56, 24, 12, appearance.raised(), opacity)
+			e.text(time.UnixMilli(a.Time).Local().Format("15:04"), false, e.ink, left+target.W-76, y+12, 56, 24, opacity, win.DT_CENTER)
+		} else {
+			e.text(time.UnixMilli(a.Time).Local().Format("15:04"), false, e.secondary, left+target.W-68, y+10, 50, 20, opacity, win.DT_RIGHT)
+		}
 	}
 }
 func (e *edgeNotice) withPaintLayer(l *edgeLayer, ratio float64, draw func()) {
@@ -719,13 +771,31 @@ func (e *edgeNotice) withPaintLayer(l *edgeLayer, ratio float64, draw func()) {
 	e.layer, e.controlPress, e.controlHover = old, oldPress, oldHover
 }
 func (e *edgeNotice) paintBadge(mid, h, badge float64, now time.Time, animate bool) {
-	if badge <= 0 || h < 14 || len(e.unread) == 0 {
+	badge *= badgeOpacity(h)
+	if badge <= 0 {
+		if animate {
+			e.closingApps = nil
+			e.closingCount = 0
+		}
 		return
 	}
 	l := &e.layer
-
 	apps := islandAppNotes(e.unread)
 	count := edgeUnreadCount(e.unread)
+	if count > 0 && animate {
+		// Retain the glyphs only, never the action, message text or local file paths.
+		for i, n := range apps {
+			apps[i] = Note{App: n.App, Kind: n.Kind, Icon: n.Icon, FileCount: n.FileCount}
+		}
+		e.closingApps = apps
+		e.closingCount = count
+	} else if count == 0 {
+		apps, count = e.closingApps, e.closingCount
+		animate = false
+	}
+	if count == 0 {
+		return
+	}
 	contentW := float64(len(apps))*34 + 52
 	x := mid - contentW/2
 	for i, n := range apps {
@@ -761,58 +831,103 @@ func (e *edgeNotice) showFull(now time.Time) {
 	e.historyFirst = false
 	e.playerVisibility.showFull(now)
 }
+func (e *edgeNotice) dockMode() int {
+	if e.previewVisible {
+		return e.previewMode - 1
+	}
+	if e.compact || e.active == nil || e.active == &e.idle {
+		return 0
+	}
+	if e.active == &e.player {
+		if e.mediaMini {
+			return 4
+		}
+		return 5
+	}
+	if e.active.progress || e.active.FileCount > 0 || e.active.action != nil {
+		return 3
+	}
+	return 1
+}
 func (e *edgeNotice) render(w, h, offset, alpha, body, badge, press, hover float64, dpi int) {
+	started := time.Now()
+	defer func() { e.stats.record(time.Since(started)) }()
 	scale := float64(dpi) / 96
 	pw, ph := int(math.Ceil(noticeSurfaceWidth*scale)), int(math.Ceil(noticeSurfaceHeight*scale))
-	if !e.layer.prepare(pw, ph, scale) || !e.mask.prepare(pw, ph, scale) {
+	if !e.layer.prepare(pw, ph, scale) || (e.gpu.handle == 0 && !e.mask.prepare(pw, ph, scale)) {
 		return
 	}
 	e.fonts(dpi)
 	l := &e.layer
 	mid := float64(pw) / 2 / scale
-	if e.active == &e.player {
+	if e.active == &e.player || e.active != nil && e.active.progress {
 		e.controlPress = press
 		e.controlHover = hover
 		press = 0
 		hover = 0
 	}
 	hot := hover * (1 - press)
-	w += (6*badge + 4*body) * hot
-	h += (3*badge + 2*body) * hot
+	w += (10*badge + 9*body) * hot
+	h += (5*badge + 4*body) * hot
 	w *= 1 - .035*press
 	h = max(0, h+offset) * (1 - .075*press)
 	c := appearance.flowContour(w, h, body)
 	style := win.GetWindowLong(e.hwnd, win.GWL_EXSTYLE)
-	idleOnly := (e.compact && len(e.unread) == 0) && !e.press.held
+	idleOnly := e.previewVisible || (e.compact && len(e.unread) == 0) && !e.press.held
 	if idleOnly && style&win.WS_EX_TRANSPARENT == 0 {
 		win.SetWindowLong(e.hwnd, win.GWL_EXSTYLE, style|win.WS_EX_TRANSPARENT)
 	} else if !idleOnly && style&win.WS_EX_TRANSPARENT != 0 {
 		win.SetWindowLong(e.hwnd, win.GWL_EXSTYLE, style&^win.WS_EX_TRANSPARENT)
 	}
-	bgAlpha := 1.0
-	if len(e.unread) == 0 {
-		bgAlpha = min(1, body*3)
+	bgAlpha := surfaceOpacity(h)
+	color := edgeTint(e.bg, e.highlight, .085*hot+.07*press)
+	if e.gpu.handle == 0 {
+		appearance.paintSurface(l.edgeBuffer, mid, c, color, bgAlpha, true)
+	} else {
+		appearance.optics(l.edgeBuffer, mid, c, bgAlpha)
 	}
-	appearance.paintSurface(l.edgeBuffer, mid, c, edgeTint(e.bg, e.highlight, .045*hot+.07*press), bgAlpha, true)
 	now := time.Now()
-	if body > 0 && e.active != nil {
-		q := 1.
-		if e.previous != nil && !e.zone.reduce {
-			d := panelDuration(islandExpand)
-			if !e.resultAt.IsZero() {
-				d = panelDuration(islandResult)
+	if e.previewVisible {
+		e.paintSample(mid, w, h, now)
+	} else {
+		if body > 0 && e.active != nil {
+			q := 1.
+			if e.previous != nil && !e.zone.reduce {
+				d := panelDuration(islandExpand)
+				if !e.resultAt.IsZero() {
+					d = panelDuration(islandResult)
+				}
+				oldOpacity, nextOpacity := contentBlend(float64(now.Sub(e.changeAt)) / float64(d))
+				q = nextOpacity
+				e.paintCard(e.previous, mid, w, h, body*oldOpacity, now)
 			}
-			oldOpacity, nextOpacity := contentBlend(float64(now.Sub(e.changeAt)) / float64(d))
-			q = nextOpacity
-			e.paintCard(e.previous, mid, w, h, body*oldOpacity, now)
+			e.paintCard(e.active, mid, w, h, smoothStep((body-.12)/.88)*q, now)
 		}
-		e.paintCard(e.active, mid, w, h, smoothStep((body-.12)/.88)*q, now)
+
+		e.paintBadge(mid, h, badge, now, true)
+
+		panelConnectionMark(l.edgeBuffer, mid, h, now, e.zone.reduce, 1)
 	}
 
-	e.paintBadge(mid, h, badge, now, true)
-
-	panelConnectionMark(l.edgeBuffer, mid, h, now, e.zone.reduce, 1)
-
+	dst := win.POINT{X: panelMidFor(e.work, max(96, int(win.GetDpiForWindow(e.hwnd))), e.dockMode()) - int32(pw)/2, Y: e.work.Top}
+	if e.gpu.handle != 0 {
+		frame := makeGPUFrame(pw, ph, scale, c, color, appearance, bgAlpha, alpha)
+		if e.presentGPU(&frame, dst, c, scale) {
+			e.shadow.show(e.hwnd, dst, pw, scale, c, alpha)
+			e.contour, e.mid, e.frameScale, e.frameAlpha = c, mid, scale, alpha
+			return
+		}
+		// Recompose the same frame immediately if the driver or device disappeared.
+		if !e.switchRenderer(false) || !e.mask.prepare(pw, ph, scale) {
+			return
+		}
+		mat := appearance.material()
+		e.mask.paintDock(mid, c, color, bgAlpha, mat.rim, mat.tint, appearance)
+		for i, pixel := range l.pix {
+			e.mask.over(i, pixel)
+		}
+		copy(l.pix, e.mask.pix)
+	}
 	// The same analytic contour clips all content during the morph.
 	clear(e.mask.pix)
 	e.mask.attached(mid, c, 0xffffff, 1)
@@ -839,7 +954,7 @@ func (e *edgeNotice) render(w, h, offset, alpha, body, badge, press, hover float
 			}
 		}
 	}
-	dst := win.POINT{X: panelMid(e.work, max(96, int(win.GetDpiForWindow(e.hwnd)))) - int32(pw)/2, Y: e.work.Top}
+
 	size := [2]int32{int32(pw), int32(ph)}
 	src := win.POINT{}
 	blend := [4]byte{0, 0, byte(math.Round(float64(appearance.Opacity) * 2.55 * max(0, min(1, alpha)))), 1}
@@ -849,9 +964,12 @@ func (e *edgeNotice) render(w, h, offset, alpha, body, badge, press, hover float
 		if !win.IsWindowVisible(e.hwnd) {
 			win.ShowWindow(e.hwnd, win.SW_SHOWNOACTIVATE)
 		}
+		e.shadow.show(e.hwnd, dst, pw, scale, c, alpha)
 	}
 }
 func (e *edgeNotice) dismiss() {
+	e.previewVisible = false
+	e.shadow.hide()
 	if e.hwnd != 0 {
 		win.ShowWindow(e.hwnd, win.SW_HIDE)
 	}
@@ -865,6 +983,8 @@ func (e *edgeNotice) dismiss() {
 	e.activation = nil
 	e.activateAt = time.Time{}
 	e.lostUpAt = time.Time{}
+	e.closingApps = nil
+	e.closingCount = 0
 	e.frameAlpha = 0
 	e.contour = noticeContour{}
 	e.active = nil
@@ -932,7 +1052,7 @@ func (e *edgeNotice) resumeCompact(work win.RECT) {
 		return
 	}
 	e.work = work
-	win.SetWindowPos(e.hwnd, win.HWND_TOPMOST, panelMid(work, max(96, int(win.GetDpiForWindow(e.hwnd)))), work.Top, 0, 0, win.SWP_NOSIZE|win.SWP_NOACTIVATE)
+	win.SetWindowPos(e.hwnd, win.HWND_TOPMOST, panelMidFor(work, max(96, int(win.GetDpiForWindow(e.hwnd))), e.dockMode()), work.Top, 0, 0, win.SWP_NOSIZE|win.SWP_NOACTIVATE)
 	e.compact = !player
 	e.previous = nil
 	e.badgeCount = edgeUnreadCount(e.unread)
@@ -943,9 +1063,13 @@ func (e *edgeNotice) resumeCompact(work win.RECT) {
 	e.tick(now)
 }
 func (e *edgeNotice) dispose() {
+	e.gpu.close()
 	e.pending = nil
 	e.unread = nil
 	e.dismiss()
+	e.zone.drawSource = nil
+	e.zone.drawReturn = nil
+	e.shadow.close()
 	e.zone.noticeTick = nil
 	e.popup.hasUnread = nil
 	e.popup.beforeHide = nil
@@ -1024,6 +1148,9 @@ func (e *edgeNotice) start(n *edgeEvent, now time.Time) {
 		e.fill = 0
 	}
 	e.previous = old
+	if e.compact {
+		e.previous = nil
+	}
 	e.changeAt = now
 	e.resultAt = time.Time{}
 	e.active = n
@@ -1054,12 +1181,22 @@ func (e *edgeNotice) start(n *edgeEvent, now time.Time) {
 	if old == nil && !e.compact {
 		e.previous = nil
 	}
+	opening := n.persistent && n.action == nil && n.Kind != "call" && !n.progress
+	if opening {
+		d = panelDuration(noticeArrival)
+	}
 	e.motion.retarget(now, target, d, e.zone.reduce)
+	if opening {
+		e.motion.balanced = true
+	}
 	e.icon = e.appIcon(n.Note)
 	e.dirty = true
 }
 
 func (e *edgeNotice) tick(now time.Time) {
+	if e.previewTick(now) {
+		return
+	}
 	if e.expire(now) {
 		e.media = mediaSnapshot{}
 		e.mediaCover = nil
@@ -1088,6 +1225,7 @@ func (e *edgeNotice) tick(now time.Time) {
 	// Never replace a notification under the pointer or cover an open detail window.
 	interacting := e.press.held || e.activation != nil
 	if e.popup.win.Visible() {
+		e.zone.noticeWatch.Store(true)
 		e.popup.checkOutside()
 	} else if !interacting && e.active != nil && !e.compact && !e.active.progress && (e.active != &e.player || !e.mediaMini) && e.active != &e.idle && e.exiting.IsZero() && e.frameScale > 0 {
 		buttons := pointerButtons()
@@ -1161,7 +1299,11 @@ func (e *edgeNotice) tick(now time.Time) {
 		if target.W == 0 {
 			e.retreat(now)
 		} else {
-			e.motion.retarget(now, target, panelDuration(islandExpand), e.zone.reduce)
+			duration := panelDuration(islandExpand)
+			if target.H < e.motion.to.H {
+				duration = panelDuration(islandClose)
+			}
+			e.motion.retarget(now, target, duration, e.zone.reduce)
 		}
 	}
 	if !interacting && !e.exiting.IsZero() && panelLinkVisible() {
@@ -1229,14 +1371,17 @@ func (e *edgeNotice) tick(now time.Time) {
 	press, moving := e.press.amount(now, e.zone.reduce)
 	// If a nonpersistent notice was held past its timeout, let the click
 	// finish rather than animating the surface away under a held pointer.
-	dpi := panelEffectiveDPI(max(96, int(win.GetDpiForWindow(e.hwnd))), e.work)
+	dpi := panelDPIFor(max(96, int(win.GetDpiForWindow(e.hwnd))), e.work, e.dockMode())
 	mediaVisible := e.active == &e.player && !e.compact
 	mediaMoving := mediaVisible && !e.zone.reduce && (now.Sub(e.playChangeAt) < 180*time.Millisecond || now.Sub(e.mediaHoverAt) < 160*time.Millisecond || (!e.mediaMini && (now.Sub(e.mediaChangeAt) < 280*time.Millisecond || now.Sub(e.volumeAt) < 180*time.Millisecond || (e.positionCorrection != 0 && now.Sub(e.mediaAt) < 350*time.Millisecond))))
 	animated := !done || moving || hoverMoving || e.activation != nil || mediaMoving
 	was := e.zone.noticeAnimating.Swap(animated)
 	playing := mediaVisible && !e.mediaMini && e.media.Playing && e.media.Duration > 0
 	e.zone.noticePlaying.Store(playing && !e.zone.reduce)
-	e.zone.noticeWatch.Store(mediaVisible && !e.mediaMini)
+	e.zone.noticeWatch.Store(e.active != nil && !e.compact && e.active != &e.idle && (e.active != &e.player || !e.mediaMini))
+	if animated && !was {
+		e.zone.wakeLoop()
+	}
 	interval := 25 * time.Millisecond
 	if e.zone.reduce {
 		interval = 200 * time.Millisecond
@@ -1349,11 +1494,12 @@ func (e *edgeNotice) mediaAction(action string) {
 		if !e.compact {
 			e.popup.sourceEvent = e.active
 		}
+		e.popup.sourceScale = e.frameScale
 		e.popup.sourceW = e.contour.w
 		e.popup.sourceH = e.contour.h
 		e.popup.fromPlayer = true
-		e.popup.openHistory()
 		e.dismiss()
+		e.popup.openHistory()
 		return
 	}
 	e.activity(time.Now())
@@ -1518,4 +1664,21 @@ func (e *edgeNotice) paintMedia(mid, w, h, alpha float64) {
 		bar(mid+26, 132+dy, 116, float64(vol)/100, true)
 		e.text(strconv.Itoa(vol)+"%", false, e.secondary, mid+148, 121+dy, 44, 22, alpha, win.DT_CENTER)
 	}
+}
+
+func (e *edgeNotice) makePanelWindow(style uint32) win.HWND {
+	instance := win.GetModuleHandle(nil)
+	hwnd := win.CreateWindowEx(win.WS_EX_TOOLWINDOW|style|win.WS_EX_NOACTIVATE, &noticeClassName[0],
+		windows.StringToUTF16Ptr(localText("Nexora · Новое уведомление")), win.WS_POPUP, 0, 0, noticeSurfaceWidth, noticeSurfaceHeight, 0, 0, instance, nil)
+	if hwnd == 0 {
+		return 0
+	}
+	noticeWindows[hwnd] = e
+	// DWM must not add its own rounded corners to the attached silhouette.
+	corner := uint32(1)
+	windows.NewLazySystemDLL("dwmapi.dll").NewProc("DwmSetWindowAttribute").Call(uintptr(hwnd), 33, uintptr(unsafe.Pointer(&corner)), 4)
+	noBorder := uint32(0xfffffffe)
+	windows.NewLazySystemDLL("dwmapi.dll").NewProc("DwmSetWindowAttribute").Call(uintptr(hwnd), 34, uintptr(unsafe.Pointer(&noBorder)), 4)
+	win.SetWindowPos(hwnd, win.HWND_TOPMOST, 0, 0, 0, 0, win.SWP_NOSIZE|win.SWP_NOMOVE|win.SWP_NOACTIVATE)
+	return hwnd
 }

@@ -80,6 +80,9 @@ func replaceFile(path string, data []byte) error {
 }
 
 func installRelease(src, dest, dllHash string) error {
+	return installAndStart(src, dest, dllHash, nil)
+}
+func installAndStart(src, dest, dllHash string, start func() error) error {
 	dll, err := os.ReadFile(filepath.Join(filepath.Dir(src), radioBinary))
 	if err != nil {
 		return err
@@ -131,8 +134,14 @@ func installRelease(src, dest, dllHash string) error {
 		a.existed = err == nil
 	}
 	for i, a := range parts {
-		if err = replaceFile(a.path, a.data); err != nil {
-			for j := i - 1; j >= 0; j-- {
+		err = replaceFile(a.path, a.data)
+		last := i - 1
+		if err == nil && i == len(parts)-1 && start != nil {
+			last = i
+			err = start()
+		}
+		if err != nil {
+			for j := last; j >= 0; j-- {
 				prev := parts[j]
 				var undo error
 				if prev.existed {

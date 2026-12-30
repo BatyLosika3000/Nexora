@@ -26,6 +26,21 @@ final class MediaBridge {
  static MediaController current;
  static String session="", lastCommand="", lastState="", coverKey="", cover="";
  static volatile boolean coverDirty=true;
+ static String coverId="",acknowledged="",labelPackage="",cachedLabel="";
+ static long noMediaUntil;
+ static boolean listening;
+ // Only a live listener can invalidate a negative result before its short TTL.
+ static synchronized JSONObject heartbeat(Context c)throws Exception{
+  long now=SystemClock.elapsedRealtime();
+  if(current==null&&listening&&Relay.connected&&now<noMediaUntil)return new JSONObject();
+  JSONObject state=snapshot(c);
+  noMediaUntil=current==null?now+5000:0;
+  if(!state.optString("Cover").isEmpty()&&!coverId.isEmpty()){
+   state.put("CoverID",coverId);
+   if(coverId.equals(acknowledged))state.remove("Cover");
+  }
+  return state;
+ }
  static Context app;
  static MediaSessionManager manager;
  static final Runnable refresh=()->{
@@ -48,23 +63,24 @@ final class MediaBridge {
   String style=n.extras.getString(Notification.EXTRA_TEMPLATE,"");
   return n.extras.containsKey(Notification.EXTRA_MEDIA_SESSION)||style.endsWith("MediaStyle")||style.endsWith("DecoratedMediaCustomViewStyle");
  }
- static void changed(){main.removeCallbacks(refresh);main.postDelayed(refresh,220);}
+ static synchronized void changed(){noMediaUntil=0;main.removeCallbacks(refresh);main.postDelayed(refresh,220);}
  static synchronized void connect(Context c){
   app=c.getApplicationContext();
   if(manager!=null)try{manager.removeOnActiveSessionsChangedListener(listener);}catch(Exception ignored){}
   manager=c.getSystemService(MediaSessionManager.class);
-  try{manager.addOnActiveSessionsChangedListener(listener,new ComponentName(c,Relay.class),main);}catch(Exception ignored){}
+  listening=false;
+  try{manager.addOnActiveSessionsChangedListener(listener,new ComponentName(c,Relay.class),main);listening=true;}catch(Exception ignored){}
   changed();
  }
  static synchronized void disconnect(){
   if(manager!=null)try{manager.removeOnActiveSessionsChangedListener(listener);}catch(Exception ignored){}
-  manager=null;setCurrent(null);changed();
+  listening=false;manager=null;setCurrent(null);changed();
  }
  static boolean allowed(Context c,MediaController m){return c.getSharedPreferences("pb",0).getBoolean("allow:"+m.getPackageName(),false);}
  static void setCurrent(MediaController m){
   if(current!=null&&m!=null&&current.getSessionToken().equals(m.getSessionToken()))return;
   if(current!=null)try{current.unregisterCallback(callback);}catch(Exception ignored){}
-  current=m;coverDirty=true;coverKey="";cover="";session=m==null?"":UUID.randomUUID().toString();
+  current=m;coverId=acknowledged="";coverDirty=true;coverKey="";cover="";session=m==null?"":UUID.randomUUID().toString();
   if(m!=null)try{m.registerCallback(callback,main);}catch(Exception ignored){}
  }
  static boolean playing(PlaybackState p){return p!=null&&(p.getState()==PlaybackState.STATE_PLAYING||p.getState()==PlaybackState.STATE_BUFFERING);}
@@ -75,16 +91,24 @@ final class MediaBridge {
    MediaSessionManager mgr=c.getSystemService(MediaSessionManager.class);
    MediaController pick=null;
    for(MediaController m:mgr.getActiveSessions(new ComponentName(c,Relay.class))){
-    if(!allowed(c,m)||m.getPlaybackState()==null||m.getMetadata()==null)continue;
-    int state=m.getPlaybackState().getState();if(state==PlaybackState.STATE_NONE||state==PlaybackState.STATE_STOPPED||state==PlaybackState.STATE_ERROR)continue;
-    if(pick==null||playing(m.getPlaybackState())&&!playing(pick.getPlaybackState()))pick=m;
+    if(!allowed(c,m))continue;
+    PlaybackState candidate=m.getPlaybackState();if(candidate==null)continue;
+    int state=candidate.getState();
+    if(state==PlaybackState.STATE_NONE||state==PlaybackState.STATE_STOPPED||state==PlaybackState.STATE_ERROR||m.getMetadata()==null)continue;
+    if(pick==null)pick=m;
+    if(playing(candidate)){pick=m;break;}
    }
    setCurrent(pick);if(current==null)return new JSONObject();
    MediaMetadata md=current.getMetadata(); PlaybackState ps=current.getPlaybackState();if(md==null||ps==null)return new JSONObject();
    String title=Relay.trim(md.getText(MediaMetadata.METADATA_KEY_TITLE),240);
    if(title.isEmpty())title=Relay.trim(md.getText(MediaMetadata.METADATA_KEY_DISPLAY_TITLE),240);
    String artist=Relay.trim(md.getText(MediaMetadata.METADATA_KEY_ARTIST),240);
-   String pkg=current.getPackageName(),label=pkg;try{label=c.getPackageManager().getApplicationLabel(c.getPackageManager().getApplicationInfo(pkg,0)).toString();}catch(Exception ignored){}
+   String pkg=current.getPackageName();
+   if(!pkg.equals(labelPackage)){
+    labelPackage=pkg;cachedLabel=pkg;
+    try{cachedLabel=c.getPackageManager().getApplicationLabel(c.getPackageManager().getApplicationInfo(pkg,0)).toString();}catch(Exception ignored){}
+   }
+   String label=cachedLabel;
    long a=ps.getActions();boolean running=playing(ps);
    PlaybackInfo info=current.getPlaybackInfo();
    boolean canVolume=info!=null&&info.getVolumeControl()==VolumeProvider.VOLUME_CONTROL_ABSOLUTE&&info.getMaxVolume()>0;
@@ -97,7 +121,8 @@ final class MediaBridge {
    position=Math.max(0,Math.min(duration,position));
    boolean seek=duration>0&&has(a,PlaybackState.ACTION_SEEK_TO);
    String track=UUID.nameUUIDFromBytes((session+"\n"+md.getString(MediaMetadata.METADATA_KEY_MEDIA_ID)+"\n"+title+"\n"+artist+"\n"+duration).getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
-   String artwork=artwork(md,title,artist);
+   String previous=cover,artwork=artwork(md,title,artist);
+   if(!previous.equals(artwork))coverId=artwork.isEmpty()?"":UUID.randomUUID().toString();
    return new JSONObject().put("Session",session).put("App",Relay.trim(label,120)).put("Title",title).put("Artist",artist).put("Playing",running).put("Cover",artwork).put("Volume",volume).put("CanVolume",canVolume).put("Duration",duration).put("Position",position).put("Speed",speed).put("CanSeek",seek).put("Track",track)
     .put("CanPrev",has(a,PlaybackState.ACTION_SKIP_TO_PREVIOUS)).put("CanNext",has(a,PlaybackState.ACTION_SKIP_TO_NEXT))
     .put("CanPlay",has(a,PlaybackState.ACTION_PLAY|PlaybackState.ACTION_PLAY_PAUSE)).put("CanPause",has(a,PlaybackState.ACTION_PAUSE|PlaybackState.ACTION_PLAY_PAUSE));
@@ -124,6 +149,7 @@ final class MediaBridge {
  }
  static synchronized void receive(Context c,JSONObject r){
   if(r==null)return;
+  acknowledged=r.optString("CoverAck");
   String id=r.optString("MediaCommandID"),target=r.optString("MediaSession"),action=r.optString("MediaAction");
   if(id.isEmpty()||id.equals(lastCommand))return;
   lastCommand=id;
