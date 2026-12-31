@@ -19,6 +19,8 @@ public final class Hotspot extends Service {
  final Handler main=new Handler(Looper.getMainLooper());
  volatile String pair;
  volatile boolean live;
+ volatile int battery=-1;
+ volatile boolean charging;
  boolean linkWakeRegistered;
  android.net.ConnectivityManager.NetworkCallback wlanChanges;
  final Runnable refreshNetwork=()->{
@@ -60,7 +62,15 @@ public final class Hotspot extends Service {
   @Override public void onReceive(Context c,Intent i){
    String action=i.getAction();
    if(!live)return;
-   if(Intent.ACTION_SCREEN_ON.equals(action)||Intent.ACTION_USER_PRESENT.equals(action)){DropInbox.schedulePending(Hotspot.this);ClipboardBridge.resumeOnce(Hotspot.this);signal(true);}
+   if(Intent.ACTION_BATTERY_CHANGED.equals(action)){
+    int level=i.getIntExtra(BatteryManager.EXTRA_LEVEL,-1),scale=i.getIntExtra(BatteryManager.EXTRA_SCALE,0);
+    int percent=level>=0&&scale>0?Math.min(100,level*100/scale):-1;
+    boolean plugged=i.getIntExtra(BatteryManager.EXTRA_PLUGGED,0)!=0;
+    if(battery!=percent||charging!=plugged){battery=percent;charging=plugged;signal();}
+    return;
+   }
+   if(Intent.ACTION_SCREEN_OFF.equals(action)){signal();return;}
+   if(Intent.ACTION_SCREEN_ON.equals(action)||Intent.ACTION_USER_PRESENT.equals(action)){if(!Relay.connected&&Intent.ACTION_USER_PRESENT.equals(action))Relay.beginRecovery(Hotspot.this);DropInbox.schedulePending(Hotspot.this);ClipboardBridge.resumeOnce(Hotspot.this);signal(true);}
 
   }
  };
@@ -83,7 +93,7 @@ public final class Hotspot extends Service {
   direct.check();
 
 
-  main.postDelayed(this,Relay.connected?60000:5000);
+  main.postDelayed(this,Relay.connected||!Relay.accessGranted(Hotspot.this)?60000:15000);
  }};
  public IBinder onBind(Intent i){return null;}
  void refreshNotification(){
@@ -102,15 +112,19 @@ public final class Hotspot extends Service {
   instance=this;live=true;pair=PairStore.get();
   IntentFilter wakeFilter=new IntentFilter(Intent.ACTION_SCREEN_ON);
   wakeFilter.addAction(Intent.ACTION_USER_PRESENT);
+  wakeFilter.addAction(Intent.ACTION_SCREEN_OFF);
+  wakeFilter.addAction(Intent.ACTION_BATTERY_CHANGED);
   if(Build.VERSION.SDK_INT>=33)registerReceiver(linkWakeReceiver,wakeFilter,Context.RECEIVER_NOT_EXPORTED);
   else registerReceiver(linkWakeReceiver,wakeFilter);
   linkWakeRegistered=true;
+  if(!PairStore.lan()){
   IntentFilter btFilter=new IntentFilter(android.bluetooth.BluetoothAdapter.ACTION_STATE_CHANGED);
   try{
    if(Build.VERSION.SDK_INT>=33)registerReceiver(btWakeReceiver,btFilter,Context.RECEIVER_EXPORTED);
    else registerReceiver(btWakeReceiver,btFilter);
    btWakeRegistered=true;
   }catch(RuntimeException ignored){}
+  }
   watchWlan();
   DropInbox.schedulePending(this);
   main.post(timeout);
@@ -158,7 +172,7 @@ public final class Hotspot extends Service {
  }
  long recentUntil,nextAttempt;
  int failures;
- boolean preparing,transfer,bleReady,eventRadio,lanEvents;
+ volatile boolean preparing,transfer,bleReady,eventRadio,lanEvents,eco;
  void cycle(){
   if(!live)return;
   long now=SystemClock.elapsedRealtime();
@@ -167,6 +181,8 @@ public final class Hotspot extends Service {
   boolean interactive=getSystemService(PowerManager.class).isInteractive();
   int ms=RadioTiming.delay(interactive,!Relay.actions.isEmpty(),preparing,transfer,now<recentUntil,bleReady&&proximity.wake.linked(),eventRadio);
   if(PairStore.lan())ms=RadioTiming.lanDelay(interactive,preparing,transfer,now<recentUntil,lanEvents&&LanLink.eventsReady());
+  boolean confirmed=PairStore.lan()?lanEvents&&LanLink.eventsReady():eventRadio&&proximity.wake.linked();
+  ms=RadioTiming.idle(ms,eco&&confirmed,preparing||transfer||now<recentUntil||Upload.busy.get(),interactive);
   if(live)try{timer=worker.schedule(this::cycle,nextAttempt>now?nextAttempt-now:ms,TimeUnit.MILLISECONDS);}
   catch(RejectedExecutionException ignored){}
  }
@@ -175,6 +191,8 @@ public final class Hotspot extends Service {
    if(!live)return;
    if(pair.isEmpty()||!pair.equals(PairStore.get())){stopSelf();return;}
    JSONObject b=new JSONObject().put("Session",session).put("EventRadio",true).put("PersistentRadio",true);
+   b.put("Eco",true).put("Listener",Relay.listenerState).put("ScreenOn",getSystemService(PowerManager.class).isInteractive()).put("Battery",battery).put("Charging",charging)
+    .put("Locked",getSystemService(KeyguardManager.class).isDeviceLocked());
    wifiAddresses(b);
    if(PairStore.lan())LanLink.advertise(b);
    localAddresses(b);
@@ -193,14 +211,15 @@ public final class Hotspot extends Service {
    transfer=r.has("Drop");
    if(transfer||r.has("DirectHold"))recentUntil=SystemClock.elapsedRealtime()+10000;
    lanEvents=PairStore.lan()&&"1".equals(r.optString("LanEvents"))&&LanLink.eventsReady();
-   Relay.radioHint(getApplicationContext(),r.optString("ReplyPending",""),eventRadio||lanEvents);
-   if(!PairStore.lan())proximity.update(r.optString("ProximityTag",""),"1".equals(r.optString("ProximityLowPower")),eventRadio);
+   eco="1".equals(r.optString("Eco"))&&(eventRadio||lanEvents);
+   Relay.radioHint(getApplicationContext(),r.optString("ReplyPending",""),eventRadio||lanEvents,eco);
+   if(!PairStore.lan())proximity.update(r.optString("ProximityTag",""),"1".equals(r.optString("ProximityLowPower")),eventRadio,eco,"1".equals(r.optString("PauseBeacon")));
    MediaBridge.receive(this,r);
    Upload.update(r);
    if(!PairStore.lan())direct.update(r);
    DropInbox.receive(this,pair,r,session);
    failures=0;nextAttempt=0;
-  }catch(Exception ignored){bleReady=false;eventRadio=false;lanEvents=false;Relay.radioHint(getApplicationContext(),"",false);nextAttempt=SystemClock.elapsedRealtime()+RadioTiming.backoff(failures++);}
+  }catch(Exception ignored){bleReady=false;eventRadio=false;lanEvents=false;eco=false;Relay.radioHint(getApplicationContext(),"",false,false);nextAttempt=SystemClock.elapsedRealtime()+RadioTiming.backoff(failures++);}
  }
  volatile long localAt;String localIPs="";boolean localKnown;
  void localAddresses(JSONObject b)throws Exception{

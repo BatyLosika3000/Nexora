@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -61,7 +63,35 @@ func (s *Server) wakeSession(parent context.Context, session string, addr uint64
 	ack := make(chan bool, 1)
 	go func() {
 		defer close(ack)
+		var stream *bleStream
 		for line := range radio.lines {
+			switch {
+			case line == "PIPE":
+				if stream != nil {
+					return
+				}
+				stream = &bleStream{ctx: ctx, chunks: make(chan []byte, 64), send: radio.send}
+				go func(b *bleStream) { s.session(b); cancel() }(stream)
+				continue
+			case line == "LEGACY":
+				continue
+			case strings.HasPrefix(line, "RX "):
+				if stream == nil {
+					return
+				}
+				chunk, e := base64.StdEncoding.DecodeString(line[3:])
+				if e != nil {
+					return
+				}
+				select {
+				case stream.chunks <- chunk:
+				case <-ctx.Done():
+					return
+				default:
+					return
+				}
+				continue
+			}
 			if msg := wakeDiagnostic(line); msg != "" {
 				s.wakeReport(msg)
 			}
@@ -76,10 +106,19 @@ func (s *Server) wakeSession(parent context.Context, session string, addr uint64
 	s.mu.Lock()
 	s.wakeCh = ch
 	s.mu.Unlock()
-	defer func() { s.mu.Lock(); s.wakeCh = nil; s.wakeReady = false; s.mu.Unlock() }()
+	defer func() {
+		s.mu.Lock()
+		s.wakeCh = nil
+		s.wakeReady = false
+		if s.radio.info.bleData {
+			s.radio.quiet = false
+		}
+		s.mu.Unlock()
+	}()
 	ticker := time.NewTicker(4 * time.Second)
 	defer ticker.Stop()
 	last := ""
+	subscribed := false
 	for {
 		s.mu.Lock()
 		ok := s.wakeAllowed(session)
@@ -111,6 +150,13 @@ func (s *Server) wakeSession(parent context.Context, session string, addr uint64
 				return
 			}
 			s.wakeReady = true
+			if !subscribed && s.radio.info.Eco {
+				subscribed = true
+				if radio.send("SUB") != nil {
+					s.mu.Unlock()
+					return
+				}
+			}
 			s.wakeStage = localText("ожидание подтверждения")
 			ticker.Reset(12 * time.Second)
 			s.mu.Unlock()
@@ -124,12 +170,13 @@ func (s *Server) wakeSession(parent context.Context, session string, addr uint64
 			case <-ticker.C:
 				s.mu.Lock()
 				alive := s.wakeAllowed(session) && s.radio.info.WakeLinked
+				legacy := !s.radio.info.Eco
 				rotated := s.radio.info.WakeTicket != last
 				s.mu.Unlock()
 				if !alive {
 					return
 				}
-				if rotated {
+				if rotated && legacy {
 					break
 				}
 				continue

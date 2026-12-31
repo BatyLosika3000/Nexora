@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.0
+
+- Add seven optional phone indicators to the Windows dock with layout and colour settings, smooth icons and native-size percentage labels.
+- Support low-energy BLE status and notification traffic and proximity-based Wi-Fi Direct preparation.
+- Recover a stale LAN connection on demand before sending files, links or text to the same paired phone.
+- Retry notification listener binding after Android package replacement and expose a reconnect action.
+- Retain the Android package and signing certificate for upgrades to versionCode 83.
+
 ## 1.2.1
 
 - Release the dashboard process on close while keeping tray services active.

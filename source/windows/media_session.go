@@ -9,6 +9,14 @@ import (
 	"time"
 )
 
+// Caller holds Server.mu. Event peers can leave a track unchanged for minutes.
+func (s *Server) mediaLease() time.Duration {
+	if s.radio.quiet {
+		return quietLease
+	}
+	return 25 * time.Second
+}
+
 type mediaSnapshot struct {
 	Track                                        string
 	Duration, Position                           int64
@@ -94,7 +102,7 @@ func (s *Server) updateMedia(m mediaSnapshot) {
 func (s *Server) mediaInfo() mediaSnapshot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.radio.fresh(time.Now()) || time.Since(s.mediaAt) > 25*time.Second {
+	if !s.radio.fresh(time.Now()) || time.Since(s.mediaAt) > s.mediaLease() {
 		return mediaSnapshot{}
 	}
 	return s.media
@@ -103,7 +111,7 @@ func (s *Server) enqueueMedia(session, action string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := time.Now()
-	if session != s.media.Session || !s.media.allows(action) || !s.radio.fresh(now) || now.Sub(s.mediaAt) > 25*time.Second || now.Before(s.mediaPending.until) {
+	if session != s.media.Session || !s.media.allows(action) || !s.radio.fresh(now) || now.Sub(s.mediaAt) > s.mediaLease() || now.Before(s.mediaPending.until) {
 		return false
 	}
 	s.mediaPending = mediaCommand{secret(18), session, action, now.Add(15 * time.Second)}

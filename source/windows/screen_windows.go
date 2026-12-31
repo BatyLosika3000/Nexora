@@ -17,6 +17,10 @@ func launch(url string) bool {
 	return win.ShellExecute(0, op, target, nil, nil, win.SW_SHOWNORMAL)
 }
 func (s *Server) stream(ctx context.Context, auto bool, report func(string)) error {
+	id := s.lanRequestIdentity()
+	if e := s.waitLANRadio(ctx); e != nil {
+		return e
+	}
 	b, active := s.radioInfo()
 	if !active {
 		return fmt.Errorf("%s", localText("Включи автоматическую связь в Nexora на телефоне и дождись подключения"))
@@ -46,7 +50,7 @@ func (s *Server) stream(ctx context.Context, auto bool, report func(string)) err
 	publish := func(action string) bool {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		if s.radio.info.Session != b.Session || !s.radio.fresh(time.Now()) {
+		if !s.sameLANLocked(id) || s.radio.info.Session != b.Session || !s.radio.fresh(time.Now()) {
 			return false
 		}
 		s.radio.offer = invite + "|" + addresses() + "|" + filePort

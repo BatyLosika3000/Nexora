@@ -13,6 +13,7 @@ const prewarmFreshness = 12 * time.Second
 type prewarmState struct {
 	enabled, linked, nearby, paired, online bool
 	age                                     time.Duration
+	arrival                                 time.Time
 	beacon                                  Beacon
 }
 
@@ -21,7 +22,8 @@ func (s *Server) prewarmSnapshot(now time.Time) (prewarmState, bool) {
 	defer s.mu.Unlock()
 	b := s.radio.info
 	p := prewarmState{
-		enabled: s.prewarmEnabled,
+		enabled: s.prewarmEnabled && !b.LAN,
+		arrival: s.proximity.arrival,
 		linked:  s.wakeReady && b.WakeLinked,
 		nearby:  s.proximity.nearby(now) && s.proximity.session == b.Session,
 		paired:  s.identity.Install != "" && b.Session != "",
@@ -74,7 +76,7 @@ func privateIPv4List(value string, allowEmpty bool) bool {
 }
 
 func (p prewarmState) reason(ips, routes string, physical, onLink func(string) string) string {
-	if !p.enabled {
+	if !p.enabled || p.beacon.LAN {
 		return localText("выключена")
 	}
 	if !p.online || !p.paired || !p.linked || !p.nearby {
@@ -92,4 +94,25 @@ func (p prewarmState) reason(ips, routes string, physical, onLink func(string) s
 		return localText("ожидание безопасной сети")
 	}
 	return prewarmRouteReason(p.beacon, ips, routes, physical, onLink)
+}
+
+// BLE proximity can shorten a wait. It never authorizes a connection.
+// Direct still requires an up-to-date authenticated uplink preflight.
+func (p prewarmState) present() bool {
+	return p.enabled && !p.beacon.LAN && p.online && p.paired && p.linked && p.nearby
+}
+
+// One short opportunity per approach. A stationary phone must never
+// cause repeated publisher creation or periodic GATT status requests.
+func (p prewarmState) approaching(now time.Time) bool {
+	return p.present() && !p.arrival.IsZero() && !now.Before(p.arrival) && now.Sub(p.arrival) < prewarmFreshness
+}
+
+func (s *Server) nearbyDirect(b Beacon, ips, routes string) bool {
+	now := time.Now()
+	p, _ := s.prewarmSnapshot(now)
+	if !p.present() || b.LAN || b.Session != p.beacon.Session || p.age < 0 || p.age > directStatusFresh {
+		return false
+	}
+	return directReason(b, true) == "" && p.reason(ips, routes, physicalWiFiSource, localWiFiSource) == "" && prewarmRouteReason(b, ips, routes, physicalWiFiSource, localWiFiSource) == ""
 }

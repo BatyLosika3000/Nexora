@@ -37,17 +37,17 @@ func (p *proximityState) position(now time.Time) string {
 // All fields are protected by Server.mu. The advertisement token is sent only
 // through the authenticated Bluetooth channel, and is rotated periodically.
 type proximityState struct {
-	address                uint64
-	kind                   string
-	enabled                bool
-	threshold              int
-	session, tag           string
-	issued, last, sampleAt time.Time
-	rssi                   int
-	filtered               float64
-	samples                int
-	near                   bool
-	lowPower               bool
+	address                         uint64
+	kind                            string
+	enabled                         bool
+	threshold                       int
+	session, tag                    string
+	issued, last, sampleAt, arrival time.Time
+	rssi                            int
+	filtered                        float64
+	samples                         int
+	near                            bool
+	lowPower                        bool
 }
 
 func (p *proximityState) reset() {
@@ -104,6 +104,9 @@ func (p *proximityState) sample(tag string, dbm int, now time.Time) {
 	p.samples++
 	threshold := p.enterThreshold()
 	if p.samples >= proximityMinSamples && p.filtered >= float64(threshold) {
+		if !p.near {
+			p.arrival = now
+		}
 		p.near = true
 	}
 	if p.filtered < float64(threshold-10) {

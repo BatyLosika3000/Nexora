@@ -1,57 +1,39 @@
-Nexora 1.2.1 for Windows x64 and Android
-
-Closing the dashboard releases its process. Android now supports sending selected text to the PC.
-WHAT CHANGED
-Use the close icon on the expanded notification to dismiss that card on this PC. Escape collapses the panel. The compact counter fades before the expanded title appears.
-LAN discovery uses a shared deadline across adapters. Phones reduce polling after a successful wake test. A blocked signal keeps the fast fallback interval. This works without changing router or firewall settings.
-Seekable full files can be uploaded without a full extra copy. Virtual files and slices still use temporary private storage. A failed Wi-Fi upload can restart once when the PC reports a network failure. An unknown final result never triggers another copy.
-Update both devices for dismissal sync. Dismissing a new notification on Android removes its revisions from the PC dock. Delivery retries after reconnection. Incoming text uses the dock surface. Type in the separate Reply field.
-The phone overlay animates transfer receipts from the camera cutout. Android still handles regular app alerts. The two player views remain available on Windows.
-
-DOCK SIZES
-Choose a preview mode in Settings → Top dock → Appearance. Each mode has a separate 50–140% size. Apply size to all copies one value across modes. Save to persist changes. Choose the display using the tiles below the position sliders.
-
-APPEARANCE
-Choose Orbit, Mist, Dusk, Iris, Air, Graphite, Adwaita, Nord, Latte or Tokyo Night in Settings → Window style. This choice is stored on the computer.
-Drag the title or Nexora logo to move the window. Double-click to maximise or restore. The close button or Alt+F4 hides the window. Click the tray icon to reopen it. Use Exit in its menu to quit.
-Settings → Top dock → Appearance. Choose the shape and palette, then use Glass and shadows for Liquid glass, Satin, Neon or Plain. Apply with Save. Closing the editor discards unsaved changes. Indicator adjusts the connection line.
-The same materials apply to notifications, history, calls, media and transfers. Glass is simulated with transparency, coloured reflections and edge highlights. It does not sample or blur desktop content.
-Choose one of six buttons above the diagram. A sample at the top of the selected display changes as you drag the sliders. Real alerts can temporarily interrupt it. Cancel restores the original settings.
+Nexora 1.3.0 for Windows 11 x64 and Android 10+
 
 UPDATES
-Install 1.2.1 manually if you are using a version older than Alpha 9 or the release has not been published. Nexora checks GitHub Releases after startup and every six hours. Settings → Updates lets you turn automatic checks off or check manually. Select Update and restart to install a newer version, or Later to dismiss the offer for this session. SHA-256 verifies integrity against GitHub metadata. It is not an independent publisher signature.
-Scroll long messages with the wheel, the slim thumb or Page Up and Page Down. Short messages have no scrollbar.
-This package contains the Windows build and source for both clients. The signed Android APK is distributed separately.
+Use Settings → Updates and confirm installation on each device. Built-in checks
+are available from Windows 1.2.0-alpha9 and Android 1.2.0-alpha10. A direct
+upgrade keeps the same pairing in the same connection mode. Finish transfers
+first. Keep your data if Android reports a signing conflict.
 
-The dashboard requires Microsoft Edge WebView2. All internal pages, including appearance, diagnostics and pairing, use the same window. Closing the dashboard hides it to the tray. Startup failures report an error rather than showing the old interface. Preview.png shows the panel editor with sample data.
+MANUAL INSTALLATION
+1. Exit Nexora from the tray. Extract Nexora-1.3.0-Windows.zip and run
+   Nexora-1.3.0.exe as a regular user with Nexora.Radio.dll alongside it.
+   Confirm the installation. Windows binaries are unsigned. Leave Defender
+   and the firewall enabled. The settings window uses Microsoft Edge WebView2.
+2. Download Nexora-1.3.0.apk from the same release and install it over the
+   existing copy. The package is local.phonebridge, versionCode 83. Open the
+   app and check automatic connection and notification access.
+3. For first pairing select the same mode on both devices. Bluetooth + Wi-Fi
+   requires Nearby devices access on newer Android versions. To pair over LAN,
+   connect the phone via Wi-Fi and the PC via Wi-Fi or Ethernet to the same
+   accessible network. Open Settings → Connection → Local network on the PC
+   and scan the QR code in the Android local network setup.
 
-HOME
-Transfers and notifications share the home screen. Settings opens connection, panel, browser and application controls. Diagnostics is under Connection.
-Opening Downloads or Downloads\PhoneBridge in the active File Explorer tab dismisses received-file alerts and leaves the files on disk.
+PHONE IN THE TOP DOCK
+Open the top dock appearance editor and choose Phone. Indicators are hidden by
+default. Select a preset, add or hide individual indicators and change their
+order, spacing, colour or battery warning threshold. Save the layout. The
+editor uses sample data. The live dock shows reports from the paired phone.
 
-GRAPHICS AND ROLLBACK
-This replaces the installed Windows version. Keep the 1.2.0-alpha11 ZIP for rollback.
-Use Top panel graphics in the tray to compare CPU and GPU during the same interactions. Times measure frame preparation and submission only.
-If needed, exit and create an empty %LOCALAPPDATA%\Nexora\software-renderer.flag file to force CPU mode. For rollback, exit via the tray and reinstall 1.2.0-alpha11 with its original DLL.
-
-Nexora connects a paired Android phone and Windows PC locally using Bluetooth
-and Wi-Fi. No cloud account is required for the local features.
-
-INSTALL / UPDATE
-1. Exit the old Windows app using its tray menu (Exit).
-2. Extract the Windows ZIP. Keep Nexora-1.2.1.exe and Nexora.Radio.dll together.
-3. Run the EXE as a regular Windows user and confirm installation.
-4. Install Nexora-1.2.1.apk on Android 10 or later. Existing installations
-   can be updated with the APK; pairing, settings and permissions are preserved.
-5. For initial pairing select Local network (Wi-Fi / Ethernet) or Bluetooth + Wi-Fi.
-   For local network: connect phone by Wi-Fi and PC by Ethernet or Wi-Fi to the
-   same accessible LAN; select Settings > Connection > Local network on PC and scan it in the Android
-   local network setup. Bluetooth permission is not required in this mode.
-   Switching modes requires resetting pairing on both devices.
-   Updating in the same mode preserves pairing.
-6. On the phone, grant the permissions for the features you want to use.
-   Keep the required radios and automatic connection enabled.
-   Do not disable Defender or the firewall. The Windows EXE is unsigned.
+CONNECTION AND NOTIFICATIONS
+With Bluetooth + Wi-Fi, BLE carries background events when available.
+Nearby devices can prepare Wi-Fi Direct before a file transfer. Route selection
+depends on available networks, hardware and permissions. In LAN mode, sending
+a file, link or text can wait up to 25 seconds for the paired phone to reconnect.
+Android sleep restrictions may delay delivery. After an Android update the app
+requests a notification listener rebind when access is already granted.
+If the service remains disconnected, use its reconnect button in the app.
 
 LANGUAGE
 Windows: Settings > Application > Language. Select a language, exit from the tray, and restart.
@@ -70,26 +52,6 @@ Enable Developer mode, click Load unpacked and paste the copied folder.
 If the extension already uses this folder, click Reload after updating.
 Remove a copy loaded from a different old folder and load the stable folder once.
 No browser policies or profile files are modified. Browser confirmation is
-still required for unpacked extensions. For Android dock settings see ANDROID-RU.md.
+still required for unpacked extensions.
 
-FEATURES
-- Phone notifications and quick replies (when supported by the source app).
-- File transfers over shared Wi-Fi, Wi-Fi Direct or supported phone hotspot.
-- Local Bluetooth control connection, clipboard and link handoff.
-- Custom animated top panel, media player, themes, monitor selection and
-  overall panel size.
-- Screen/media and device-specific features depend on permissions and hardware.
-- Optional update checks use GitHub Releases. Transfers stay local.
-
-VERIFICATION
-Windows executable built and Windows tests compiled. Go and browser extension tests passed. Dashboard navigation, scrolling, appearance and other settings were exercised using mock data in Chromium at three window sizes in Russian and English. Windows/WebView2 and physical device integration still need testing.
-
-See START-RU.txt for detailed guidance and BUILD.txt for build information.
-
-LAN mode initiates control and file TCP connections from the PC to the phone.
-No Windows network profile or firewall rules are changed; no inbound PC TCP
-port is required. The phone listens on TCP/UDP 47521 and temporary file TLS
-ports. If authenticated UDP discovery fails, view the phone IP in its connection
-overview and save it in the Windows Nexora settings. Router client isolation,
-VPNs and outbound firewall restrictions may prevent local connectivity.
-Do not forward router ports or disable security software. Physical testing is required.
+See BUILD.txt in the ZIP or BUILD.md in the repository to build both apps.

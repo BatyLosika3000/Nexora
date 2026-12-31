@@ -94,3 +94,82 @@ func TestPrewarmSnapshotDoesNotMistakeOtherSessionOrActiveTransfer(t *testing.T)
 		t.Fatal("stale GATT")
 	}
 }
+
+func TestNearArrivalThenFastTransfer(t *testing.T) {
+	now := time.Now()
+	b := Beacon{Session: "phone", Proximity: true, WakeLinked: true, DirectEnabled: true, DirectSafe: true, WiFiIPv4Known: true, LocalIPv4Known: true, LocalIPv4: "10.16.0.4", MobileOnly: true}
+	s := new(Server)
+	s.identity = Identity{Install: "paired"}
+	s.prewarmEnabled = true
+	s.wakeReady = true
+	s.radio.heartbeat(b)
+	s.radio.quiet = true
+	s.proximity.enabled = true
+	tag := s.proximity.heartbeat(b, now)
+	for i := 0; i < 3; i++ {
+		at := now.Add(time.Duration(i-2) * time.Second)
+		s.proximity.sample(tag, -50, at)
+		p, _ := s.prewarmSnapshot(at)
+		if p.approaching(at) != (i == 2) {
+			t.Fatal("approach", i)
+		}
+	}
+	for i := 1; i <= 30; i++ {
+		at := now.Add(time.Duration(i) * time.Second)
+		s.proximity.sample(tag, -50, at)
+		p, _ := s.prewarmSnapshot(at)
+		if !p.present() || p.approaching(at) != (i < 12) {
+			t.Fatal("stationary", i)
+		}
+	}
+	// Move the simulation clock back to the real transfer time.
+	s.proximity.last = now
+	s.proximity.arrival = now.Add(-time.Minute)
+	oldPhysical, oldLocal := physicalWiFiSource, localWiFiSource
+	defer func() { physicalWiFiSource, localWiFiSource = oldPhysical, oldLocal }()
+	physicalWiFiSource = func(host string) string {
+		if host == "192.168.245.1" {
+			return "192.168.245.178"
+		}
+		return ""
+	}
+	localWiFiSource = physicalWiFiSource
+	fast := func() bool { return s.nearbyDirect(b, "192.168.245.178", "192.168.245.1=192.168.245.178") }
+	if !fast() {
+		t.Fatal("near phone should skip cold route delay after standby")
+	}
+	s.radio.last = now.Add(-4 * time.Second)
+	if fast() {
+		t.Fatal("stale route")
+	}
+	s.radio.last = now
+	b.LAN = true
+	if fast() {
+		t.Fatal("LAN only")
+	}
+	b.LAN = false
+	b.DirectSafe = false
+	if fast() {
+		t.Fatal("unsafe uplink")
+	}
+	b.DirectSafe = true
+	b.LocalIPv4 = "192.168.245.1"
+	if fast() {
+		t.Fatal("phone is the hotspot")
+	}
+	b.LocalIPv4 = "10.16.0.4"
+	s.proximity.session = "other"
+	if fast() {
+		t.Fatal("different phone")
+	}
+	s.proximity.session = b.Session
+	s.proximity.near = false
+	if fast() {
+		t.Fatal("far")
+	}
+	s.proximity.near = true
+	s.prewarmEnabled = false
+	if fast() {
+		t.Fatal("preparation disabled")
+	}
+}

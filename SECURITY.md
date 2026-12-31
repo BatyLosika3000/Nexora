@@ -1,7 +1,7 @@
 # Security
 
 ## Supported version
-This package targets Windows 1.2.1 and Android 1.2.1. Physical validation is outstanding. Report suspected vulnerabilities privately to the maintainer using GitHub private vulnerability reporting once the repository owner enables it. Do not post pairing QR codes, pairing secrets, signing material, private notification content or full diagnostic logs publicly.
+This package targets Windows 1.3.0 and Android 1.3.0. Physical validation is outstanding. Report suspected vulnerabilities privately to the maintainer using GitHub private vulnerability reporting once the repository owner enables it. Do not post pairing QR codes, pairing secrets, signing material, private notification content or full diagnostic logs publicly.
 
 ## Design
 - Local authenticated control messages use AES-GCM with fresh challenges and nonces; pairing keys are stored using Android Keystore and Windows DPAPI.

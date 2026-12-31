@@ -932,7 +932,7 @@ func (p *notificationPopup) hideWith(explicitPlayer bool) {
 	p.switchTarget = ""
 	p.revealAt = time.Time{}
 	p.pressed, p.releaseAction = "", ""
-	target := panelCompactFrame(0, 0, panelLinkVisible())
+	target := dockFrame(panelCompactFrame(0, 0, panelLinkVisible()))
 	if p.returnFrame != nil {
 		target = p.returnFrame()
 	}

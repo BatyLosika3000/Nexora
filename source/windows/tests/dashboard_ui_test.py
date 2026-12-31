@@ -6,7 +6,7 @@ root=Path(__file__).resolve().parent.parent/'frontend'
 image='data:image/png;base64,'+base64.b64encode(Path(os.environ['NEXORA_PREVIEW_FIXTURE']).read_bytes()).decode()
 mock=r"""
 window.actions=[]
-window.testState={update:{phase:'current',auto:true},en:false,language:'ru',status:'Тестовый телефон · На связи',online:true,progress:'Ожидаю передачу',incoming:'Загрузки / PhoneBridge',indicator:true,lan:false,hide:false,auto:true,direct:true,bound:true,ip:'',navigation:1,route:'home',cards:Array.from({length:24},(_,i)=>['Nexora','Уведомление '+i,'Тестовое сообщение','12:00','']),recent:Array.from({length:35},(_,i)=>'12:00   File '+i+'.zip')};
+window.testState={phone:{ble:true,percent:82,locked:true,charging:true,eco:true},update:{phase:'current',auto:true},en:false,language:'ru',status:'Тестовый телефон · На связи',online:true,progress:'Ожидаю передачу',incoming:'Загрузки / PhoneBridge',indicator:true,lan:false,hide:false,auto:true,direct:true,bound:true,ip:'',navigation:1,route:'home',cards:Array.from({length:24},(_,i)=>['Nexora','Уведомление '+i,'Тестовое сообщение','12:00','']),recent:Array.from({length:35},(_,i)=>'12:00   File '+i+'.zip')};
 window.saved={glass:64,shine:48,rim:38,tint:42,light:27,shadow:45,softness:18,lift:6,glow:12,glowColor:0x75d5ff,shadowColor:0,markCustom:false,theme:'Orbit',scale:100,opacity:94,position:50,offset:8,floating:true,corners:100,speed:150,primaryMonitor:false,background:0x090b10,accent:0x66d4ff,text:0xf8fbff}
 window.draft={...window.saved}
 let seq=0
@@ -46,6 +46,8 @@ with sync_playwright() as pw:
  p.add_init_script(mock)
  p.goto('http://localhost/')
  p.wait_for_selector('aside',timeout=10000)
+ assert '82%' in p.locator('.hero').inner_text() and 'BLE' in p.locator('.hero').inner_text()
+ if os.environ.get('NEXORA_SAMPLE'):p.screenshot(path=os.environ['NEXORA_SAMPLE'])
  def nav(i):p.locator('aside>button').nth(i).click();p.wait_for_timeout(250)
  def assert_scrollable():
   assert p.evaluate('document.documentElement.scrollHeight===innerHeight && document.documentElement.scrollWidth===innerWidth')
@@ -98,6 +100,25 @@ with sync_playwright() as pw:
  button('Индикатор').click();p.get_by_role('switch',name='Свой стиль индикатора').click()
  p.locator('#range-markWidth').press('Home');p.wait_for_timeout(350)
  assert p.evaluate('draft.markWidth===4 && draft.markCustom')
+ button('Телефон').click()
+ p.locator('[data-preset="tbpzlsn"]').click()
+ p.wait_for_function("()=>draft.phoneItems==='tbpzlsn'")
+ p.locator('[data-item="t"] button').nth(2).click()
+ p.wait_for_function("()=>draft.phoneItems==='btpzlsn'")
+ p.locator('[data-item="z"] button').first.click()
+ p.wait_for_function("()=>draft.phoneItems==='btplsn'")
+ p.locator('#range-phoneGap').press('End')
+ p.locator('#range-phoneLow').press('Home')
+ p.get_by_role('switch',name='Отмечать потерю связи').click()
+ p.wait_for_function("()=>draft.phoneGap===16&&draft.phoneLow===1&&draft.phoneOffline")
+ assert_fits()
+ if os.environ.get('NEXORA_PHONE_EDITOR'):
+  p.locator('.editor-tabs').evaluate("e=>e.scrollIntoView()")
+  p.wait_for_timeout(440)
+  p.screenshot(path=os.environ['NEXORA_PHONE_EDITOR'])
+ p.locator('[data-preset=""]').click()
+ p.wait_for_function("()=>draft.phoneItems===''")
+ 
  button('Форма и цвет').click()
  button('Пример сообщения').click()
  p.locator('.demo-message').click();p.wait_for_timeout(480)
@@ -153,6 +174,11 @@ with sync_playwright() as pw:
    assert p.locator('#range-scale').input_value()=='100'
    p.locator('#range-scale').press('Home')
    p.wait_for_function('()=>draft.modeScale[5]===50&&draft.modeScale[1]===140')
+   button(tr('Телефон','Phone')).click()
+   p.locator('[data-preset="tbpzlsn"]').click()
+   p.wait_for_function("()=>draft.phoneItems==='tbpzlsn'")
+   assert_fits()
+   button(tr('Форма и цвет','Shape and colour')).click()
    p.locator('[data-display=DISPLAY2]').click()
    p.wait_for_function("()=>draft.monitor==='DISPLAY2'")
    p.locator('[data-theme=Frost]').click()

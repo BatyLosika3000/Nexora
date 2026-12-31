@@ -1,4 +1,6 @@
-Nexora 1.2.1 Windows x64 and Android, versionCode 80.
+Nexora 1.3.0 Windows x64 and Android, versionCode 83.
+
+The percentage label is rasterized at native device size using Open Sans Semibold outlines, shared by runtime and preview. Font source and license: source/windows/fonts/README.md and source/windows/licenses/Open-Sans-Apache-2.0.txt.
 
 The React bundle is included. To rebuild it from source/windows run npm ci and then npx esbuild app.jsx --bundle --minify --outfile=frontend/app.js. The Wails window runs as a child process. The legacy window remains hidden. The child process uses anonymous pipes and is closed when the tray app exits.
 # Build from source
@@ -15,7 +17,7 @@ go run ./radio/hashgen Nexora.Radio.dll radio_hash_windows.go
 go mod verify
 go test ./...
 go test -race ./...
-GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -tags production -buildvcs=false -trimpath -ldflags="-s -w -H windowsgui" -o Nexora-1.2.1.exe .
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -tags production -buildvcs=false -trimpath -ldflags="-s -w -H windowsgui" -o Nexora-1.3.0.exe .
 GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go test -tags production -buildvcs=false -c -o windows-tests.exe .
 node --test tests/browser.test.cjs
 ```
@@ -32,14 +34,14 @@ mkdir -p out/classes out/dex
 java -jar "$ECJ" -proc:none -source 1.8 -target 1.8 -bootclasspath "$ANDROID_JAR:$LAMBDA_STUBS" -classpath "$ZXING" -d out/classes source/android/*.java
 (cd out/classes && jar cf ../classes.jar .)
 d8 --lib "$ANDROID_JAR" --min-api 29 --output out/dex out/classes.jar "$ZXING"
-aapt package -f -M source/android/AndroidManifest.xml -S source/android/res -A source/android/assets -I "$ANDROID_JAR" -F out/base.apk
+aapt package -f -M source/android/AndroidManifest.xml -S source/android/res -I "$ANDROID_JAR" -F out/base.apk
 (cd out/dex && zip -q ../base.apk classes.dex)
 zipalign -f 4 out/base.apk out/aligned.apk
-apksigner sign --ks /private/path/to/owner-keystore --out out/Nexora-1.2.1.apk out/aligned.apk
-apksigner verify --verbose --print-certs out/Nexora-1.2.1.apk
+apksigner sign --ks /private/path/to/owner-keystore --out out/Nexora-1.3.0.apk out/aligned.apk
+apksigner verify --verbose --print-certs out/Nexora-1.3.0.apk
 ```
 
-Never commit a keystore or password. A different signing certificate requires uninstalling the previous APK; official updates require the original owner's private signing key. Application package ID remains local.phonebridge. Android JVM tests are in source/android/tests; they cover dismissal queue replay, camera motion, localization, palette, timing and video metadata. Windows/Android hardware integration requires manual testing.
+Keep the keystore and its password outside the project. Official updates require the original signing key. Application package ID remains local.phonebridge. Android JVM tests are in source/android/tests; they cover dismissal queue replay, camera motion, localization, palette, timing and video metadata. Windows/Android hardware integration requires manual testing.
 
 ## Regression and interoperability checks
 
@@ -48,10 +50,10 @@ From the package root after building the Java classes, run these steps using a J
     mkdir -p out/tests
     java -jar "$ECJ" -proc:none -source 1.8 -target 1.8 -bootclasspath "$ANDROID_JAR:$LAMBDA_STUBS" -classpath "out/classes:$ZXING" -d out/tests source/android/Palette.java source/android/tests/*.java
     export NEXORA_JAVA_CP="$PWD/out/tests:$PWD/out/classes"
-    for test in UpdatePolicy CameraFlight DismissQueue ReleaseVersion Palette Language VideoPosition RadioTiming LanLink TransferProgress LanPulse UploadSource
+    for test in ListenerRecovery GattFrames SharedText UpdatePolicy CameraFlight DismissQueue ReleaseVersion Palette Language VideoPosition RadioTiming LanLink TransferProgress LanPulse UploadSource StableUpgrade
     do
         java -cp "$NEXORA_JAVA_CP:$ANDROID_JAR:$ZXING" "local.phonebridge.${test}Test" || exit 1
     done
-    (cd source/windows && go test -count=1 -run 'TestAndroidDataPath|TestUploadInterruptedThenNewOffer|TestRetryAfterBrokenWiFi' -v)
+    (cd source/windows && go test -count=1 -run 'TestPhone|TestNearArrivalThenFastTransfer|TestBleJavaInterop|TestAndroidDataPath|TestUploadInterruptedThenNewOffer|TestRetryAfterBrokenWiFi' -v)
 
 These shell examples use POSIX paths. Set NEXORA_TEST_ARCHIVE to the absolute path of the finished ZIP to run TestPackagedUpdate. Never put signing keys inside the package.

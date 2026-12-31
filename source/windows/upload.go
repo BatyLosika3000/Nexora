@@ -407,9 +407,12 @@ func (s *Server) receiveUploadTLS(ctx context.Context, u *uploadJob) {
 	if !b.MobileOnly {
 		delay = max(delay, 7*time.Second)
 	}
-	if !u.drop.offer.LANOnly && warmReady != nil && warmReady() {
+	if !u.drop.offer.LANOnly && !b.LAN && s.uploadAddresses != nil {
 		ips, routes := s.uploadAddresses()
-		if prewarmRouteReason(b, ips, routes, physicalWiFiSource, localWiFiSource) == "" && directReason(b, true) == "" {
+		if s.nearbyDirect(b, ips, routes) {
+			delay = 50 * time.Millisecond
+			u.trace.log(localText("BLE · телефон рядом, сразу запускаю Direct"))
+		} else if warmReady != nil && warmReady() && prewarmRouteReason(b, ips, routes, physicalWiFiSource, localWiFiSource) == "" && directReason(b, true) == "" {
 			delay = 50 * time.Millisecond
 			u.trace.log(localText("BLE · проверяю заранее подготовленный Wi-Fi Direct"))
 		}

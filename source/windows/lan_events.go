@@ -36,6 +36,20 @@ func (p lanHintPacket) send(port int) {
 }
 func (s *Server) notifyLAN() {
 	if packet, ok := takeLANHint(&s.radio.info); ok {
-		go packet.send(47521)
+		last := s.radio.last
+		go func() {
+			packet.send(47521)
+			// Replay the same one-shot wake token only if no newer status arrived.
+			for _, delay := range []time.Duration{350 * time.Millisecond, 1100 * time.Millisecond} {
+				time.Sleep(delay)
+				s.mu.Lock()
+				unchanged := s.radio.last.Equal(last) && s.radio.info.LAN
+				s.mu.Unlock()
+				if !unchanged {
+					return
+				}
+				packet.send(47521)
+			}
+		}()
 	}
 }

@@ -14,6 +14,7 @@ public class Main extends Activity {
  LinearLayout box;
  SharedPreferences p;
  TextView status,hot,replyInfo,recoverInfo,lanAddress;
+ Button retryRelay;
  Button receivedClipboard,updateHome,installUpdate,checkUpdate;
  TextView updateStatus;
  ReleaseVersion clientVersion;
@@ -30,7 +31,8 @@ public class Main extends Activity {
  boolean access=Relay.accessGranted(Main.this);
  setIfChanged(computer,p.getString("pc",paired()?Lang.t("Привязанный ПК"):Lang.t("Подключи компьютер")));
  setIfChanged(status,Lang.status(p.getString("status","Открой Nexora на ПК и отсканируй QR-код")));
- setIfChanged(recoverInfo,access?(Relay.connected?Lang.t("Служба подключена"):Lang.t("Восстанавливаю связь")):Lang.t("Нет доступа к уведомлениям"));
+ setIfChanged(recoverInfo,!access?Lang.t("Нет доступа к уведомлениям"):Relay.connected?Lang.t("Служба подключена"):Relay.recovery.stalled()?DockStyle.tr("Доступ есть. Android пока не подключил службу. Повторим автоматически.","Access granted. Android has not connected the service yet. Retrying automatically."):Lang.t("Восстанавливаю связь"));
+ retryRelay.setVisibility(access&&!Relay.connected?View.VISIBLE:View.GONE);
  setIfChanged(replyInfo,Lang.status(Relay.replyStatus));replyInfo.setVisibility(Relay.replyStatus.isEmpty()?View.GONE:View.VISIBLE);
  if(lockedReplies!=null){
   boolean can=Build.VERSION.SDK_INT>=31&&p.getBoolean("replies",false)&&PairStore.has();
@@ -40,7 +42,7 @@ public class Main extends Activity {
  Hotspot h=Hotspot.instance;
  if(lanAddress!=null){lanAddress.setVisibility(PairStore.lan()?View.VISIBLE:View.GONE);if(PairStore.lan())setIfChanged(lanAddress,Lang.t("IP телефона: ")+LanLink.localAddress());}
  boolean linked=h!=null&&(PairStore.lan()?LanLink.connected():h.proximity.wake.linked());
- setIfChanged(connection,linked?Lang.t(PairStore.lan()?"На связи · локальная сеть":"На связи · Bluetooth"):h!=null?Lang.t("Автосвязь включена"):Lang.t("Нет автосвязи"));
+ setIfChanged(connection,linked?(h.eco&&!PairStore.lan()?Lang.t("На связи · Bluetooth")+" LE":Lang.t(PairStore.lan()?"На связи · локальная сеть":"На связи · Bluetooth")):h!=null?Lang.t("Автосвязь включена"):Lang.t("Нет автосвязи"));
  if(lastConnected==null||lastConnected!=linked){lastConnected=linked;
  connection.setTextColor(linked?ui.palette.success:ui.MUTED);
  connectionLine.setBackground(ui.shape(linked?ui.palette.success:ui.palette.outline,3));
@@ -223,7 +225,7 @@ public class Main extends Activity {
  button(Lang.t("Подключение и разрешения"),v->{p.edit().remove("miuiReviewed").apply();beginSetup();});
  createPage(frame,2);
  section(Lang.t("Устройства"));
- String version="1.2.1";
+ String version="1.3.0";
  try{version=getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(android.content.pm.PackageManager.NameNotFoundException ignored){}
  label(Build.MODEL+"  ·  Android "+Build.VERSION.RELEASE+"\nNexora "+version,15);
  Button forget=ui.action(box,Lang.t("Забыть компьютер"),false,v->new AlertDialog.Builder(this).setTitle(Lang.t("Отключить компьютер?")).setMessage(Lang.t("Для новой привязки понадобится QR-код.")).setNegativeButton(Lang.t("Отмена"),null).setPositiveButton(Lang.t("Забыть"),(d,w)->{
@@ -241,6 +243,10 @@ public class Main extends Activity {
  AndroidUpdates.controls(this,box);
  section(Lang.t("Служба уведомлений"));
  recoverInfo=label("",15);
+ retryRelay=ui.action(box,DockStyle.tr("Переподключить службу","Reconnect service"),false,v->{
+  Relay.beginRecovery(Main.this);
+  Toast.makeText(Main.this,DockStyle.tr("Запрошено подключение службы","Connection requested"),Toast.LENGTH_SHORT).show();
+ });
  button(Lang.t("Доступ к уведомлениям"),v->startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
  createPage(frame,1);
  section(Lang.t("Быстрые ответы"));
@@ -262,7 +268,7 @@ public class Main extends Activity {
  select(b==null?0:b.getInt("page",0),false);
  }
  protected void onResume(){
-  super.onResume();active=this;AndroidUpdates.resume(this);applySetup();refresh.run();
+  super.onResume();active=this;AndroidUpdates.resume(this);applySetup();if(!Relay.connected&&Relay.recovery.stalled())Relay.beginRecovery(this);refresh.run();
   if(!p.getBoolean("setup104",false))beginSetup();else advance();
  }
  protected void onPause(){if(active==this)active=null;timer.removeCallbacks(refresh);super.onPause();}

@@ -1,6 +1,11 @@
 package local.phonebridge;
 
 final class RadioTiming {
+ static final int QUIET_LEASE_MS=135000;
+ static int idle(int normal,boolean eco,boolean busy,boolean screen){
+  if(!eco||busy)return normal;
+  return screen?30000:60000;
+ }
  static final int EVENT_IDLE_MS=8000;
  static final int EVENT_LEASE_MS=22000;
  static int delay(boolean interactive,boolean reply,boolean preparing,boolean transfer,boolean recent,boolean linked,boolean eventRadio){

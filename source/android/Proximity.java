@@ -28,15 +28,17 @@ final class Proximity {
  void beacon(JSONObject b)throws Exception{
   b.put("WakeTicket",wake.token()).put("WakeLinked",wake.linked()).put("Proximity",enabled()).put("ProximityStatus",status);
  }
- void update(String next,boolean slow,boolean eventRadio){
+ void update(String next,boolean slow,boolean eventRadio,boolean eco,boolean pause){
   main.post(()->{
    if(closed)return;
    if(!enabled()||next.isEmpty()){stop();return;}
    if(beaconOnly&&SystemClock.elapsedRealtime()>=retryAfter){beaconOnly=false;stopAdvertising();}
    if(!beaconOnly)wake.start();
-   int lease=eventRadio?RadioTiming.EVENT_LEASE_MS:12000;
+   int lease=eco?RadioTiming.QUIET_LEASE_MS:eventRadio?RadioTiming.EVENT_LEASE_MS:12000;
    until=SystemClock.elapsedRealtime()+lease;
    main.removeCallbacks(expire);main.postDelayed(expire,lease);
+   BleData channel=wake.data;
+   if(pause&&channel!=null&&channel.live&&wake.linked()){stopAdvertising();status="BLE GATT";return;}
    if(next.equals(tag)&&slow==lowPower&&(status.equals("starting")||status.startsWith("active UUID")))return;
    if(next.equals(tag)&&slow==lowPower&&SystemClock.elapsedRealtime()<retryAfter)return;
    stopAdvertising();

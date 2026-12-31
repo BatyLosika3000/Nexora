@@ -20,21 +20,25 @@ var lanOnLink func(string) string
 var lanNetworks func() []net.IPNet
 var lanEnableBroadcast func(*net.UDPConn) error
 
+// Allow two nominal 60s idle intervals, but reconnect before the 135s
+// advertised status lease expires. Only an authenticated Radio frame
+// extends this deadline, never a partial read or unauthenticated bytes.
+const lanIdleTimeout = 120 * time.Second
+const lanInitialTimeout = 30 * time.Second
+
 type lanChannel struct {
 	net.Conn
 	auth atomic.Bool
+	idle time.Duration // zero uses the production timeout
 }
 
 func (c *lanChannel) markAuthenticated() {
-	c.auth.Store(true)
-	c.SetDeadline(time.Now().Add(40 * time.Second))
-}
-func (c *lanChannel) Read(b []byte) (int, error) {
-	n, e := c.Conn.Read(b)
-	if n > 0 && c.auth.Load() {
-		c.SetDeadline(time.Now().Add(40 * time.Second))
+	idle := c.idle
+	if idle <= 0 {
+		idle = lanIdleTimeout
 	}
-	return n, e
+	c.auth.Store(true)
+	c.SetDeadline(time.Now().Add(idle))
 }
 func lanMAC(key []byte, label string, nonce, ip []byte) []byte {
 	h := hmac.New(sha256.New, key)
@@ -183,6 +187,7 @@ func (s *Server) startLAN() error {
 	ctx, cancel := context.WithCancel(context.Background())
 	s.lanCancel = cancel
 	s.lanChanged = make(chan struct{}, 1)
+	s.lanDemand = make(chan struct{}, 1)
 	go s.runLAN(ctx)
 	return nil
 }
@@ -203,6 +208,7 @@ func (s *Server) runLAN(ctx context.Context) {
 		s.lanMu.Lock()
 		hint := s.lanHint
 		changed := s.lanChanged
+		demand := s.lanDemand
 		s.lanMu.Unlock()
 		candidates := []string{last, hint}
 		used := map[string]bool{}
@@ -228,8 +234,22 @@ func (s *Server) runLAN(ctx context.Context) {
 				return false
 			}
 			last = host
-			c.SetDeadline(time.Now().Add(12 * time.Second))
-			s.session(&lanChannel{Conn: c})
+			c.SetDeadline(time.Now().Add(lanInitialTimeout))
+			link := &lanChannel{Conn: c}
+			s.lanMu.Lock()
+			if ctx.Err() != nil || s.lanChanged != changed {
+				s.lanMu.Unlock()
+				return false
+			}
+			s.lanLink = link
+			s.lanMu.Unlock()
+			s.session(link)
+			link.auth.Store(false)
+			s.lanMu.Lock()
+			if s.lanLink == link {
+				s.lanLink = nil
+			}
+			s.lanMu.Unlock()
 			return true
 		}
 		connected := false
@@ -252,6 +272,8 @@ func (s *Server) runLAN(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-demand:
+			failures = 0
 		case <-changed:
 			failures = 0
 			last = ""

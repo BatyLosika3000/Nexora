@@ -1,7 +1,7 @@
 import React,{useEffect,useLayoutEffect,useRef,useState,useCallback} from 'react'
 import {createPortal} from 'react-dom'
 import {createRoot} from 'react-dom/client'
-import {Music,Play,PanelsTopLeft,History,Settings,PanelLeft,FileUp,Clipboard,ArrowRight,ArrowLeft,Bell,FolderOpen,Smartphone,Minus,Square,Copy,Sun,Sparkles,ArrowUpRight,Trash2,Link2,Wifi,Bluetooth,Monitor,Layers,ChevronRight,Send,Inbox,Radio,X,Check,Palette,Globe,RefreshCw,AlertCircle} from 'lucide-react'
+import {Battery,Percent,Zap,Lock,Plus,Music,Play,PanelsTopLeft,History,Settings,PanelLeft,FileUp,Clipboard,ArrowRight,ArrowLeft,Bell,FolderOpen,Smartphone,Minus,Square,Copy,Sun,Sparkles,ArrowUpRight,Trash2,Link2,Wifi,Bluetooth,Monitor,Layers,ChevronRight,Send,Inbox,Radio,X,Check,Palette,Globe,RefreshCw,AlertCircle} from 'lucide-react'
 
 const api=()=>window.go?.main?.Dashboard
 const hex=n=>'#'+Number(n||0).toString(16).padStart(6,'0').toUpperCase()
@@ -86,14 +86,63 @@ function Effects({t,c,update,patch,working}){
  </div>
  </>
 }
+function PhoneWidgets({t,c,patch,working}){
+ const options={
+  b:[Battery,t('Батарея','Battery')],
+  p:[Percent,t('Процент заряда','Battery percentage')],
+  z:[Zap,t('Зарядка','Charging')],
+  t:[Radio,t('Канал связи','Connection type')],
+  l:[Lock,t('Блокировка','Lock status')],
+  s:[Smartphone,t('Экран','Display')],
+  n:[Bell,t('Служба уведомлений','Notification service')]
+ }
+ const items=c.phoneItems||''
+ const arrange=phoneItems=>patch({phoneItems})
+ function move(i,d){
+  const next=Array.from(items)
+  next.splice(i+d,0,next.splice(i,1)[0])
+  arrange(next.join(''))
+ }
+ const toggle=(field,label)=><button disabled={working} className="switch" role="switch" aria-checked={!!c[field]} onClick={()=>patch({[field]:!c[field]})}>{label}<i/></button>
+ const presets=[['',t('Скрыть','Hide')],['bpz',t('Заряд','Battery')],['tbpzln',t('Основное','Essentials')],['tbpzlsn',t('Все','All')]]
+ return <div className="grid appearance-grid phone-settings">
+ <Setting title={t('Телефон в доке','Phone in dock')} icon={<Smartphone/>}>
+  <div className="phone-presets">{presets.map(([value,name])=><button key={value} data-preset={value} disabled={working} aria-pressed={items===value} onClick={()=>arrange(value)}>{name}</button>)}</div>
+  <small>{t('Выбери показатели. Стрелки меняют их порядок слева направо.','Choose indicators. Use the arrows to change their order from left to right.')}</small>
+  <div className="phone-list">{[...items,...Object.keys(options).filter(k=>!items.includes(k))].map((k,i)=>{
+   const [Icon,label]=options[k], on=items.includes(k)
+   return <div key={k} className="phone-item" data-item={k} data-active={on}>
+    <button disabled={working} aria-pressed={on} onClick={()=>arrange(on?items.replace(k,''):items+k)}><Icon/><span>{label}</span>{on?<Check/>:<Plus/>}</button>
+    {on&&<><button title={t('Левее','Move left')+' · '+label} disabled={working||i===0} onClick={()=>move(i,-1)}><ArrowLeft/></button>
+    <button title={t('Правее','Move right')+' · '+label} disabled={working||i===items.length-1} onClick={()=>move(i,1)}><ArrowRight/></button></>}
+   </div>
+  })}</div>
+ </Setting>
+ <div>
+ <Setting title={t('Вид и расположение','Layout and style')} icon={<Palette/>}>
+  <RangeRow label={t('Размер в ожидании','Idle size')} field="phoneScale" config={{phoneScale:c.modeScale?.[0]||c.scale}} min={50} max={140} unit="%" onChange={(_,v)=>patch({modeScale:Array.from({length:6},(_,i)=>i===0?v:(c.modeScale?.[i]||0))})}/>
+  <RangeRow label={t('Расстояние','Spacing')} field="phoneGap" config={{phoneGap:c.phoneGap||9}} min={4} max={16} unit="px" onChange={(k,v)=>patch({[k]:v})}/>
+  <RangeRow label={t('Низкий заряд','Low battery')} field="phoneLow" config={{phoneLow:c.phoneLow||20}} min={1} max={50} unit="%" onChange={(k,v)=>patch({[k]:v})}/>
+  {toggle('phoneMono',t('Без цветовых сигналов','Monochrome'))}
+  <button className="switch" role="switch" disabled={working} aria-checked={!!c.phoneCustom} onClick={()=>patch({phoneCustom:!c.phoneCustom,phoneTint:c.phoneCustom?c.phoneTint:c.phoneTint||c.text})}>{t('Свой цвет','Custom colour')}<i/></button>
+  {c.phoneCustom&&<ColorRow label={t('Значки и цифры','Icons and digits')} color={c.phoneTint} onChange={v=>patch({phoneTint:v})}/>}
+  {toggle('phoneIdleOnly',t('Скрывать при непрочитанных','Hide with unread notifications'))}
+  {!c.phoneIdleOnly&&toggle('phoneRight',t('Справа от уведомлений','After notifications'))}
+  {toggle('phoneOffline',t('Отмечать потерю связи','Show disconnection'))}
+ </Setting>
+ <Setting title={t('Как читать док','Reading the dock')} icon={<Radio/>}>
+  <small>{t('Точка у Bluetooth означает BLE. Яркая молния указывает на зарядку, заполненный экран — на включённый дисплей.','A dot beside Bluetooth means BLE. A bright bolt indicates charging. A filled phone means the screen is on.')}</small>
+  <small>{t('Перечёркнутый колокольчик означает, что служба отключена. Прочерк появляется, когда данных нет. При потере связи остаётся точка с чертой, если ты включил эту опцию.','A crossed bell indicates an unavailable listener. A dash means no data. An optional dot and dash indicate disconnection.')}</small>
+ </Setting></div></div>
+}
 function Appearance({t,request,back}){
  const [demo,showDemo]=useState(false),[tab,setTab]=useState(0)
  const remembered=useRef(1), live=useRef({active:false,next:null})
- const choose=i=>{showDemo(false);dirty.current=true;revision.current++;V(i);if(tab===2&&i!==0)setTab(0)}
+ const choose=i=>{showDemo(false);dirty.current=true;revision.current++;V(i);if(tab>=2&&i!==0)setTab(0)}
  const changeTab=i=>{
   setTab(i)
-  if(i===2&&tab!==2){remembered.current=mode;choose(0)}
-  else if(tab===2&&i!==2){choose(remembered.current);setTab(i)}
+  if(i>=2&&tab<2){remembered.current=mode;choose(0)}
+  else if(tab>=2&&i<2){choose(remembered.current);setTab(i)}
   document.querySelector('.scroll-area')?.scrollTo(0,0)
  }
  const patch=values=>{if(working)return;dirty.current=true;revision.current++;C(c=>({...c,...values}))}
@@ -154,7 +203,8 @@ function Appearance({t,request,back}){
    <div className="demo-tools"><Action aria-pressed={demo} onClick={()=>{if(!demo)choose(1);showDemo(!demo)}} icon={<Bell/>}>{demo?t('К схеме панели','Panel layout'):t('Пример сообщения','Sample message')}</Action>
    <small>{t('Изменения видны сразу. Нажми «Сохранить», чтобы оставить их.','Changes are live. Select Save to keep them.')}</small></div>
   </section>
-  <div className="editor-tabs">{[t('Форма и цвет','Shape and colour'),t('Стекло и тени','Glass and shadows'),t('Индикатор','Indicator')].map((x,i)=><button key={i} aria-pressed={i===tab} onClick={()=>changeTab(i)}>{x}</button>)}</div>
+  <div className="editor-tabs">{[t('Форма и цвет','Shape and colour'),t('Стекло и тени','Glass and shadows'),t('Индикатор','Indicator'),t('Телефон','Phone')].map((x,i)=><button key={i} aria-pressed={i===tab} onClick={()=>changeTab(i)}>{x}</button>)}</div>
+  {tab===3&&<PhoneWidgets t={t} c={config} patch={patch} working={working}/>}
   {tab===1&&<Effects t={t} c={config} update={update} patch={patch} working={working}/>}
   {tab===2&&<Setting title={t('Индикатор связи','Connection indicator')} icon={<Radio/>}>
   <button className="switch" role="switch" aria-checked={!!config.markCustom} onClick={()=>patch(config.markCustom?{markCustom:false}:{markCustom:true,markWidth:config.markWidth||26,markHeight:config.markHeight||4,markColor:config.markWidth?config.markColor:0x78d5a5})}>{t('Свой стиль индикатора','Custom indicator')}<i/></button>
@@ -353,13 +403,14 @@ function App(){
  return <div className={small?'shell small':'shell'}>
  <aside><strong onDoubleClick={()=>api().ToggleMaximise()}><Layers/> <span>Nexora</span></strong>
  {[PanelsTopLeft,History,Settings].map((Icon,i)=><button key={homePages[i]} title={names[homePages[i]]} className={active===homePages[i]?'on':''} onClick={()=>go(homePages[i])}><Icon/><span>{names[homePages[i]]}</span></button>)}
- <footer><button title={t('Свернуть меню','Toggle menu')} onClick={()=>F(!small)}><PanelLeft/><span>{t('Свернуть','Collapse')}</span></button><span>1.2.1</span></footer></aside>
+ <footer><button title={t('Свернуть меню','Toggle menu')} onClick={()=>F(!small)}><PanelLeft/><span>{t('Свернуть','Collapse')}</span></button><span>1.3.0</span></footer></aside>
  <main><header onDoubleClick={e=>{if(!e.target.closest('button'))api().ToggleMaximise()}}><div className="header-title">{isSub&&<Action className="back" title={t('Назад','Back')} icon={<ArrowLeft/>} onClick={back}/>}<h1>{names[route]||names.settings}</h1></div><WindowButtons t={t}/></header>
  <Updates u={route==='settings'||isSub?null:s.update} t={t} act={act} banner/>
  {(toast||s.notice)&&<div className="notice" role="status"><span>{toast||s.notice}</span><Action title={t('Закрыть','Dismiss')} icon={<X/>} onClick={()=>{B('');request('notice_clear')}}/></div>}
  <div className="scroll-area" ref={scroll}><div key={route} className="enter">
  {route==='home'?<>
-  <div className="hero"><Smartphone/><div><b>{s.status}</b><small><em className={s.online?'online':''}/>{s.lan?t('Локальная сеть','Local network'):'Bluetooth + Wi-Fi'}</small></div>
+  <div className="hero"><Smartphone/><div><b>{s.status}</b><small><em className={s.online?'online':''}/>{s.lan?t('Локальная сеть','Local network'):s.phone?.ble?'BLE':'Bluetooth + Wi-Fi'}{s.phone?.eco?' · '+t('По событиям','Event mode'):''}</small>
+ {s.phone&&<small>{s.phone.percent>=0&&s.phone.percent<=100?s.phone.percent+'% · ':''}{s.phone.charging?t('Зарядка · ','Charging · '):''}{s.phone.locked?t('Заблокирован','Locked'):t('Разблокирован','Unlocked')}</small>}</div>
   <svg className="wave" viewBox="0 0 400 110" preserveAspectRatio="none">{Array.from({length:24},(_,i)=><path key={i} d={`M0 75 Q90 ${-60+i*6} 195 58 T400 ${38+i*3}`}/>)}</svg></div>
   <div className="grid"><div>
   <Setting title={t('На телефон','To phone')} icon={<ArrowUpRight/>}>

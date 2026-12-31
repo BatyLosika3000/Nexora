@@ -354,9 +354,18 @@ func panelMonitors() []panelMonitor {
 
 var panelConnection = panelConnectionState{to: 0x9ca5b8, from: 0x9ca5b8}
 
-func panelLinkVisible() bool { return panelConnection.enabled && panelConnection.online }
+// These snapshots and the native compositor belong to the UI thread.
+var dockPhone phoneSnapshot
+
+func phoneShown() bool {
+	return appearance.PhoneItems != "" && (dockPhone.Online || appearance.PhoneOffline)
+}
+func panelLinkVisible() bool {
+	return panelConnection.enabled && panelConnection.online || phoneShown()
+}
+func dockFrame(f islandFrame) islandFrame { return appearance.widgetFrame(f, phoneShown()) }
 func panelConnectionMark(b edgeBuffer, mid, h float64, now time.Time, reduce bool, alpha float64) {
-	if panelLinkVisible() && h >= 2 {
+	if panelConnection.enabled && panelConnection.online && h >= 2 {
 		appearance.mark(b, mid, h, alpha)
 	}
 }

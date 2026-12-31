@@ -52,7 +52,7 @@ func main() {
 				message = err.Error()
 				flags = 16
 			}
-			title, _ := windows.UTF16PtrFromString("Nexora 1.2.1 — WinRT")
+			title, _ := windows.UTF16PtrFromString("Nexora 1.3.0 — WinRT")
 			body, _ := windows.UTF16PtrFromString(message)
 			windows.MessageBox(0, body, title, flags)
 			if err != nil {

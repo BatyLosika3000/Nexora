@@ -624,7 +624,7 @@ func (z *dropZone) frame(now time.Time) {
 		}
 	}
 	if !z.ending.IsZero() {
-		targetFrame = panelCompactFrame(0, 0, panelLinkVisible())
+		targetFrame = dockFrame(panelCompactFrame(0, 0, panelLinkVisible()))
 		if z.returnFrame != nil {
 			targetFrame = z.returnFrame()
 		}

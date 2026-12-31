@@ -27,7 +27,7 @@ func (e *edgeNotice) previewTick(now time.Time) bool {
 		e.work = panelWork(cursor)
 		win.SetWindowPos(e.hwnd, win.HWND_TOPMOST, 0, 0, 0, 0, win.SWP_NOSIZE|win.SWP_NOMOVE|win.SWP_NOACTIVATE)
 	}
-	target := sampleFrame(e.previewMode - 1)
+	target := appearance.exampleFrame(e.previewMode - 1)
 	e.previewShape.retarget(now, target, panelDuration(islandExpand), e.zone.reduce)
 	f, moving := e.previewShape.sample(now)
 	was := e.zone.noticeAnimating.Swap(moving)
@@ -45,6 +45,7 @@ func (e *edgeNotice) paintSample(mid, w, h float64, now time.Time) {
 	b := e.layer.edgeBuffer
 	a.mark(b, mid, h, 1)
 	if mode == 0 {
+		a.paintPhone(b, mid, h, badgeOpacity(h), samplePhone)
 		return
 	}
 	f := sampleFrame(mode)

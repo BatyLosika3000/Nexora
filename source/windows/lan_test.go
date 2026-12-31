@@ -130,6 +130,10 @@ func TestLANControlAndFiles(t *testing.T) {
 }
 
 func TestLANReverseDownload(t *testing.T) {
+	t.Run("healthy", func(t *testing.T) { testLANReverseDownload(t, false) })
+	t.Run("recover_stale", func(t *testing.T) { testLANReverseDownload(t, true) })
+}
+func testLANReverseDownload(t *testing.T, recoverStale bool) {
 	l, e := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if e != nil {
 		t.Fatal(e)
@@ -141,6 +145,9 @@ func TestLANReverseDownload(t *testing.T) {
 	s.set(generate())
 	b := Beacon{Session: "phone", DropVersion: 1, LAN: true, LANPeer: phoneIP}
 	s.dropHeartbeat(b)
+	if recoverStale {
+		s, _ = staleLAN(t)
+	}
 	s.lanFileDial = func(ctx context.Context, addr string) (net.Conn, error) {
 		if addr != net.JoinHostPort(phoneIP, fmt.Sprint(l.Addr().(*net.TCPAddr).Port)) {
 			return nil, fmt.Errorf("wrong peer")
@@ -156,6 +163,15 @@ func TestLANReverseDownload(t *testing.T) {
 	defer cancel()
 	result := make(chan error, 1)
 	go func() { result <- s.sendFile(ctx, path, "192.168.245.90", true, func(string) {}) }()
+	if recoverStale {
+		select {
+		case <-s.lanDemand:
+		case e := <-result:
+			t.Fatal("transfer rejected while offline", e)
+		case <-time.After(time.Second):
+			t.Fatal("no demand")
+		}
+	}
 	var o DropOffer
 	for i := 0; i < 200; i++ {
 		s.mu.Lock()

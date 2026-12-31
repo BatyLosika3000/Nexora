@@ -79,6 +79,7 @@ func (s *Server) dropHeartbeat(b Beacon) map[string]string {
 			s.radio.eventLease = true
 		}
 	}
+	s.quietMode(b, out)
 	// Hint only. Replies still require the matching live Android action ID.
 	out["ReplyPending"] = "0"
 	for _, slot := range s.slots {
@@ -182,8 +183,14 @@ func (s *Server) prepareDrop(offer DropOffer, file io.ReaderAt, allowBT bool) (*
 	return s.prepareDropMode(offer, file, allowBT, false)
 }
 func (s *Server) prepareDropMode(offer DropOffer, file io.ReaderAt, allowBT, fast bool) (*dropJob, error) {
+	return s.prepareDropForLAN(offer, file, allowBT, fast, nil)
+}
+func (s *Server) prepareDropForLAN(offer DropOffer, file io.ReaderAt, allowBT, fast bool, id *Identity) (*dropJob, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if !s.sameLANLocked(id) {
+		return nil, fmt.Errorf("%s", localText("Открой Nexora на телефоне и включи автосвязь"))
+	}
 	if s.drop != nil {
 		return nil, fmt.Errorf("%s", localText("Уже идёт передача"))
 	}
@@ -265,11 +272,15 @@ func splitVideoTime(link string) (string, *int64) {
 	return link[:i], &n
 }
 func (s *Server) sendLink(parent context.Context, link string) error {
+	id := s.lanRequestIdentity()
 	if !validLink(link) {
 		return fmt.Errorf("%s", localText("Поддерживаются только ссылки HTTP и HTTPS"))
 	}
+	if e := s.waitLANRadio(parent); e != nil {
+		return e
+	}
 	link, videoTime := splitVideoTime(link)
-	j, e := s.beginDrop(DropOffer{Kind: "link", URL: link, VideoTime: videoTime})
+	j, e := s.prepareDropForLAN(DropOffer{Kind: "link", URL: link, VideoTime: videoTime}, nil, false, false, id)
 	if e != nil {
 		return e
 	}
@@ -350,6 +361,7 @@ func (s *Server) sendRoutedFile(parent context.Context, path, ips, routes string
 	if parent.Err() != nil {
 		return parent.Err()
 	}
+	id := s.lanRequestIdentity()
 	tr := &wifiTrace{start: time.Now()}
 	s.mu.Lock()
 	s.trace = tr
@@ -375,6 +387,12 @@ func (s *Server) sendRoutedFile(parent context.Context, path, ips, routes string
 	}
 	if after, err := f.Stat(); err != nil || after.Size() != n || !after.ModTime().Equal(info.ModTime()) {
 		return fmt.Errorf("%s", localText("Файл изменился во время подготовки"))
+	}
+	if s.lanNeedsRecovery() {
+		report(localText("Восстанавливаю локальную связь с телефоном…"))
+	}
+	if e := s.waitLANRadio(parent); e != nil {
+		return e
 	}
 	s.refreshFileRadio(parent)
 	if parent.Err() != nil {
@@ -402,8 +420,9 @@ func (s *Server) sendRoutedFile(parent context.Context, path, ips, routes string
 	}
 	parts := strings.Split(invite, "|")
 	warm := warmReady != nil && warmReady() && prewarmRouteReason(b, ips, routes, physicalWiFiSource, localWiFiSource) == ""
-	fast := online && !preferLAN(b, ips, physicalWiFiSource) && (warm || (routes != "" && b.MobileOnly)) && preferPrepared(b, routes, localWiFiSource)
-	j, e := s.prepareDropMode(DropOffer{Kind: "file", WiFiRoutes: routes, Confirm: true, Name: fileName(info.Name()), Size: n, SHA256: digest, Pin: parts[1], Token: parts[2], Addresses: ips, Port: port, ReverseOnly: b.LAN}, f, allowBT, fast)
+	near := online && s.nearbyDirect(b, ips, routes)
+	fast := online && !preferLAN(b, ips, physicalWiFiSource) && (near || warm || (routes != "" && b.MobileOnly)) && preferPrepared(b, routes, localWiFiSource)
+	j, e := s.prepareDropForLAN(DropOffer{Kind: "file", WiFiRoutes: routes, Confirm: true, Name: fileName(info.Name()), Size: n, SHA256: digest, Pin: parts[1], Token: parts[2], Addresses: ips, Port: port, ReverseOnly: b.LAN}, f, allowBT, fast, id)
 	if e != nil {
 		return e
 	}
@@ -420,6 +439,8 @@ func (s *Server) sendRoutedFile(parent context.Context, path, ips, routes string
 		if j.fastWarm {
 			if warm {
 				tr.log(localText("BLE · заранее подготовленная сеть, общий Wi-Fi не обнаружен"))
+			} else if near {
+				tr.log(localText("BLE · телефон рядом, сразу запускаю Direct"))
 			} else {
 				tr.log(localText("Мобильная сеть телефона · сразу запускаю Direct"))
 			}

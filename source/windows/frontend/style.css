@@ -210,3 +210,20 @@ aside>strong{margin:0 6px 21px;height:38px;flex-shrink:0}
 .sizes button:hover,.displays button:hover,.languages button:hover{background:color-mix(in srgb,var(--a) 10%,transparent)}
 @media(max-width:930px){.sizes{grid-template-columns:1fr}}
 @media(min-width:1200px){.skins{grid-template-columns:repeat(5,minmax(0,1fr))}}
+
+.phone-presets{display:flex;flex-wrap:wrap;gap:6px}
+.phone-presets button{border:1px solid var(--line);border-radius:12px;padding:7px 10px;font-size:13px}
+.phone-presets button[aria-pressed=true]{background:var(--a);color:#15202e}
+.phone-list{display:grid;gap:6px}
+.phone-item{display:flex;align-items:center;border:1px solid var(--line);border-radius:13px;overflow:hidden;padding:0 4px;gap:2px}
+.phone-item[data-active=true]{background:color-mix(in srgb,var(--a) 8%,transparent)}
+.phone-item button{display:flex;gap:9px;padding:10px 6px;min-width:0;background:none;color:var(--muted);justify-content:center;align-items:center}
+.phone-item button:first-child{flex:1;text-align:left;justify-content:flex-start}
+.phone-item button:first-child span{flex:1;overflow-wrap:anywhere}
+.phone-item button[aria-pressed=true],.phone-item button:not(:disabled):hover{color:var(--a);background:none}
+.phone-item button:not(:first-child):hover{background:#ffffff0e}
+.phone-item button svg{flex:none;width:17px;height:17px}
+.phone-settings .switch{gap:9px;text-align:left;white-space:normal}
+.phone-settings .switch i{flex-shrink:0}
+.phone-settings small{line-height:1.55}
+@media(max-width:720px){.editor-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}}

@@ -19,20 +19,20 @@ func panelPreview(a panelAppearance, w, h, mode int) image.Image {
 	}
 	a = a.forMode(mode)
 	scale := float64(a.Scale) / 100 * .70
-	frame := sampleFrame(mode)
+	frame := a.exampleFrame(mode)
 	cw, ch := frame.W, frame.H
 	scale = min(scale, float64(w)/panelReserveWidth, float64(max(1, h-a.Offset/2-3))/ch)
 	b := edgeBuffer{make([]uint32, w*h), w, h, scale}
 	reserve := panelReserveWidth * scale
 	mid := float64(a.center(0, int32(w), int32(reserve))) / scale
 	c := a.contour(cw, ch)
-	if mode != 0 {
+	if mode != 0 || a.PhoneItems != "" {
 		a.paintSurface(b, mid, c, a.Background, 1, true)
 	}
 	a.mark(b, mid, ch, 1)
 	switch mode {
 	case 0:
-		// A thin connection mark only.
+		a.paintPhone(b, mid, ch, 1, samplePhone)
 	case 4, 5:
 		if mode == 5 {
 			b.box(mid-140, 49, 58, 58, 12, a.button(), 1)
@@ -81,7 +81,7 @@ func panelPreview(a panelAppearance, w, h, mode int) image.Image {
 			b.box(mid+148, 40, 34, 5, 2.5, a.Accent, 1)
 		}
 	}
-	if mode != 0 {
+	if mode != 0 || a.PhoneItems != "" {
 		a.halo(b, mid, 0, c, 1)
 	}
 	dy := a.Offset / 2

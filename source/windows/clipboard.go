@@ -32,14 +32,18 @@ func (s *Server) receiveClipboard(id, v string) map[string]string {
 	return map[string]string{"ID": id, "Status": "ok"}
 }
 func (s *Server) sendClipboard(parent context.Context, text string) error {
+	id := s.lanRequestIdentity()
 	if !validClipboard(text) {
 		return fmt.Errorf("%s", localText("Нужен обычный текст до 4096 байт"))
+	}
+	if e := s.waitLANRadio(parent); e != nil {
+		return e
 	}
 	b, active := s.radioInfo()
 	if !active || b.ClipboardVersion != 1 {
 		return fmt.Errorf("%s", localText("Обнови Nexora на телефоне и дождись подключения"))
 	}
-	j, e := s.beginDrop(DropOffer{Kind: "clipboard", Text: text})
+	j, e := s.prepareDropForLAN(DropOffer{Kind: "clipboard", Text: text}, nil, false, false, id)
 	if e != nil {
 		return e
 	}

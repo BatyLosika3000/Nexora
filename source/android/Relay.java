@@ -49,40 +49,83 @@ public class Relay extends NotificationListenerService {
  }
  static volatile long hintsUntil;
  static volatile boolean pendingReply,eventHints;
- static void radioHint(Context context,String pending,boolean eventRadio){
+ static void radioHint(Context context,String pending,boolean eventRadio,boolean eco){
   eventHints=eventRadio;
   // Retire expired actions during an existing radio event, without a new timer.
   long now=SystemClock.elapsedRealtime();
   for(Map.Entry<String,Target> e:actions.entrySet())if(e.getValue().end<=now)markInvalid(e.getKey(),e.getValue());
   pendingReply="1".equals(pending);
   if(pending.isEmpty()){hintsUntil=0;if(!actions.isEmpty()||!invalid.isEmpty())schedulePoll(context,RadioTiming.EVENT_IDLE_MS);return;}
-  hintsUntil=SystemClock.elapsedRealtime()+(eventRadio?RadioTiming.EVENT_LEASE_MS:6000);
+  hintsUntil=SystemClock.elapsedRealtime()+(eco?RadioTiming.QUIET_LEASE_MS:eventRadio?RadioTiming.EVENT_LEASE_MS:6000);
   if(pendingReply||!invalid.isEmpty())startPoll(context);
   else if(!eventRadio&&!actions.isEmpty())schedulePoll(context,6100);
   else cancelFallback();
  }
- static long requestedRebind=-30000;
- static volatile String recoveryStatus="";
+ static final ListenerRecovery recovery=new ListenerRecovery();
+ static Relay activeListener;
+ static final Runnable retryBinding=()->ensureConnected(Personal.app);
+ static volatile int listenerState;
+ static void state(int value){
+  if(listenerState==value)return;
+  listenerState=value;
+  Hotspot h=Hotspot.instance;if(h!=null&&h.live)h.signal();
+ }
  static boolean accessGranted(Context c){
   try{return c.getSystemService(NotificationManager.class).isNotificationListenerAccessGranted(new ComponentName(c,Relay.class));}
   catch(Exception e){return false;}
  }
- static synchronized void ensureConnected(Context context){
+ static void beginRecovery(Context c){
+  if(!connected){recovery.reset();deliveryTimer.removeCallbacks(retryBinding);}
+  ensureConnected(c);
+ }
+ static void ensureConnected(Context c){
+  if(Looper.myLooper()!=Looper.getMainLooper()){deliveryTimer.post(retryBinding);return;}
+  boolean granted=accessGranted(c);
   long now=SystemClock.elapsedRealtime();
-  if(!accessGranted(context)){recoveryStatus=Lang.t("Выдай доступ к уведомлениям");return;}
-  if(connected){recoveryStatus="";return;}
-  recoveryStatus=Lang.t("Если служба не подключается, выключи и снова включи доступ в настройках Android");
-  if(now-requestedRebind>=15000){requestedRebind=now;try{requestRebind(new ComponentName(context,Relay.class));Log.i("PhoneBridgeRelay","Rebind requested");}catch(Exception e){Log.w("PhoneBridgeRelay","Rebind failed");}}
+  state(!granted?ListenerRecovery.DENIED:connected?ListenerRecovery.CONNECTED:ListenerRecovery.WAITING);
+  if(!granted||connected){
+   deliveryTimer.removeCallbacks(retryBinding);recovery.reset();return;
+  }
+  if(!recovery.request(now,true,false)){
+   if(!deliveryTimer.hasCallbacks(retryBinding))deliveryTimer.postDelayed(retryBinding,recovery.due-now);
+   return;
+  }
+  ComponentName name=new ComponentName(c,Relay.class);
+  if(recovery.refreshComponent()){
+   // Ask PackageManager to re-evaluate an already enabled service once.
+   // Both values leave the manifest-enabled component active. Never
+   // override an explicit disable or change notification access.
+   try{
+    android.content.pm.PackageManager pm=c.getPackageManager();
+    int setting=pm.getComponentEnabledSetting(name);
+    if(setting==android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DEFAULT||
+       setting==android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED){
+     int next=setting==0?android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED:android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DEFAULT;
+     pm.setComponentEnabledSetting(name,next,android.content.pm.PackageManager.DONT_KILL_APP);
+    }
+   }catch(RuntimeException e){Log.w("PhoneBridgeRelay","Component refresh unavailable");}
+  }
+  try{requestRebind(name);}catch(RuntimeException e){Log.w("PhoneBridgeRelay","Rebind unavailable");}
+  deliveryTimer.removeCallbacks(retryBinding);
+  deliveryTimer.postDelayed(retryBinding,Math.max(1,recovery.due-SystemClock.elapsedRealtime()));
  }
  static void markInvalid(String id,Target target){
   if(actions.remove(id,target)&&invalid.size()<256)invalid.put(id,target.pair);
  }
  static void clearActions(){for(Map.Entry<String,Target> e:actions.entrySet())markInvalid(e.getKey(),e.getValue());}
  static void invalidate(String key){for(Map.Entry<String,Target> e:actions.entrySet())if(e.getValue().key.equals(key))markInvalid(e.getKey(),e.getValue());}
- @Override public void onListenerConnected(){super.onListenerConnected();synchronized(Relay.class){connected=true;recoveryStatus="";}MediaBridge.connect(this);try{DismissSync.reconcile(getActiveNotifications());}catch(RuntimeException ignored){}Log.i("PhoneBridgeRelay","Listener connected");}
+ @Override public void onListenerConnected(){super.onListenerConnected();activeListener=this;connected=true;deliveryTimer.removeCallbacks(retryBinding);recovery.reset();state(ListenerRecovery.CONNECTED);MediaBridge.connect(this);try{DismissSync.reconcile(getActiveNotifications());}catch(RuntimeException ignored){}Log.i("PhoneBridgeRelay","Listener connected");}
  @Override public void onNotificationRemoved(StatusBarNotification sb){if(MediaBridge.isMedia(sb.getNotification())){MediaBridge.changed();return;}DismissSync.removed(sb.getKey());invalidate(sb.getKey());if(!invalid.isEmpty())startPoll(getApplicationContext());}
- @Override public void onListenerDisconnected(){connected=false;MediaBridge.disconnect();clearActions();Context c=getApplicationContext();startPoll(c);new Handler(Looper.getMainLooper()).postDelayed(()->ensureConnected(c),2000);Log.i("PhoneBridgeRelay","Listener disconnected");}
- @Override public void onDestroy(){connected=false;clearActions();super.onDestroy();}
+ private void lost(){
+  if(activeListener!=null&&activeListener!=this)return;
+  if(activeListener==this){
+   activeListener=null;connected=false;state(ListenerRecovery.WAITING);MediaBridge.disconnect();clearActions();startPoll(getApplicationContext());
+  }
+  deliveryTimer.removeCallbacks(retryBinding);
+  deliveryTimer.postDelayed(retryBinding,600);
+ }
+ @Override public void onListenerDisconnected(){super.onListenerDisconnected();lost();}
+ @Override public void onDestroy(){lost();super.onDestroy();}
  static void replyState(String message){replyStatus=message;Log.i("PhoneBridgeReply",message);}
  Target find(StatusBarNotification sb){
   SharedPreferences prefs=getSharedPreferences("pb",0);
@@ -214,15 +257,27 @@ public class Relay extends NotificationListenerService {
   }
   return answer&&decline;
  }
+ static final LinkedHashMap<String,Boolean> iconCache=new LinkedHashMap<>();
+ // Only the single notification worker touches this bounded cache.
+ static final android.util.LruCache<String,String> encodedIcons=new android.util.LruCache<>(32);
  static String appIcon(Context context,String pkg){
   if(pkg.isEmpty())return "";
   try{
+   Hotspot h=Hotspot.instance;
+   int size=h!=null&&h.eco&&!PairStore.lan()?24:48;
+   String cacheKey=size+":"+pkg;
+   String cached=encodedIcons.get(cacheKey);
+   if(cached!=null)return cached;
    android.graphics.drawable.Drawable drawable=context.getPackageManager().getApplicationIcon(pkg);
-   android.graphics.Bitmap bitmap=android.graphics.Bitmap.createBitmap(48,48,android.graphics.Bitmap.Config.ARGB_8888);
-   drawable.setBounds(0,0,48,48);drawable.draw(new android.graphics.Canvas(bitmap));
+   android.graphics.Bitmap bitmap=android.graphics.Bitmap.createBitmap(size,size,android.graphics.Bitmap.Config.ARGB_8888);
+   drawable.setBounds(0,0,size,size);drawable.draw(new android.graphics.Canvas(bitmap));
    java.io.ByteArrayOutputStream data=new java.io.ByteArrayOutputStream();
    bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,data);bitmap.recycle();
-   byte[] image=data.toByteArray();return image.length<=12000?android.util.Base64.encodeToString(image,android.util.Base64.NO_WRAP):"";
+   byte[] image=data.toByteArray();
+   if(image.length>12000)return "";
+   String icon=android.util.Base64.encodeToString(image,android.util.Base64.NO_WRAP);
+   encodedIcons.put(cacheKey,icon);
+   return icon;
   }catch(Exception e){return "";}
  }
  static void send(Context context,String pkg,String app,String title,String body){
@@ -243,11 +298,23 @@ public class Relay extends NotificationListenerService {
  try{
  String[] parts=pair.split("[|]");
  String icon=appIcon(application,pkg);
+ // Reuse a known app icon only for this process and paired PC.
+ String iconKey=icon.isEmpty()?"":UUID.nameUUIDFromBytes(icon.getBytes(java.nio.charset.StandardCharsets.US_ASCII)).toString();
  for(int i=0;i<3;i++){
  if(!pair.equals(PairStore.get())||(!source.isEmpty()&&!DismissSync.live(pair,id))||(!pkg.isEmpty()&&!prefs.getBoolean("allow:"+pkg,false))||System.currentTimeMillis()-now>60000)return;
  try{
  JSONObject obj=new JSONObject().put("ID",id).put("Time",now).put("App",trim(app,96)).put("Title",title).put("Body",body).put("Source",source).put("Kind",kind).put("Icon",icon).put("Reply",actions.containsKey(id));
- Link.exchange(parts,obj);
+ Hotspot h=Hotspot.instance;
+ if(h!=null&&h.eco&&!iconKey.isEmpty()){
+  obj.put("IconKey",iconKey);
+  if(iconCache.containsKey(pair+iconKey))obj.remove("Icon");
+ }
+ JSONObject ack=Link.exchange(parts,obj);
+ if(ack!=null&&id.equals(ack.optString("ID"))&&!"1".equals(ack.optString("IconSaved")))iconCache.remove(pair+iconKey);
+ if(ack!=null&&id.equals(ack.optString("ID"))&&"1".equals(ack.optString("IconSaved"))){
+   iconCache.put(pair+iconKey,true);
+   if(iconCache.size()>64)iconCache.remove(iconCache.keySet().iterator().next());
+ }
  if(pair.equals(PairStore.get()))prefs.edit().putString("status", (PairStore.lan()?"Доставлено по локальной сети · ":"Доставлено по Bluetooth · ")+android.text.format.DateFormat.format("HH:mm:ss",now)).apply();
  return;
  }catch(Exception e){

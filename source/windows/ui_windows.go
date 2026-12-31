@@ -777,7 +777,7 @@ func runUI(s *Server, reset func(), bt windows.Handle) {
 					info(&toastMode, "Настраиваю верхнюю панель…"), action("Показать область передачи", "outlined", 235, showZone)),
 				card(section("Приложение"),
 					CheckBox{Alignment: AlignHNearVCenter, MinSize: Size{Width: 310, Height: 34}, AssignTo: &autostart, Text: localText("Автозапуск в трее"), Checked: startupChecked},
-					row(action(languageLabel(), "outlined", 165, func() { chooseLanguage(m) }), HSpacer{}, Label{Text: "1.2.1", TextColor: muted})), VSpacer{}),
+					row(action(languageLabel(), "outlined", 165, func() { chooseLanguage(m) }), HSpacer{}, Label{Text: "1.3.0", TextColor: muted})), VSpacer{}),
 		}},
 	}}).Create()
 	if e != nil {
@@ -803,7 +803,12 @@ func runUI(s *Server, reset func(), bt windows.Handle) {
 	updateConnection := func(online bool) {
 		now := time.Now()
 		reduce := zone != nil && zone.reduce
-		if !panelConnection.update(indicatorEnabled.Checked(), online, now, reduce) {
+		s.mu.Lock()
+		phone := snapshotPhone(s.radio.info, online && s.radio.fresh(now), s.wakeReady && s.radio.info.bleData)
+		s.mu.Unlock()
+		changed := dockPhone != phone && appearance.PhoneItems != ""
+		dockPhone = phone
+		if !panelConnection.update(indicatorEnabled.Checked(), online, now, reduce) && !changed {
 			return
 		}
 		if zone != nil {
@@ -850,10 +855,13 @@ func runUI(s *Server, reset func(), bt windows.Handle) {
 		on := prewarmEnabled.Checked()
 		s.mu.Lock()
 		s.prewarmEnabled = on
+		s.ring()
 		s.mu.Unlock()
 		if on {
 			os.Remove(path + ".direct-warm-off")
+			os.WriteFile(path+".direct-warm-on", []byte("on"), 0600)
 		} else {
+			os.Remove(path + ".direct-warm-on")
 			os.WriteFile(path+".direct-warm-off", []byte("off"), 0600)
 		}
 	}
@@ -1105,7 +1113,7 @@ func runUI(s *Server, reset func(), bt windows.Handle) {
 			for _, p := range glassPresets {
 				themes = append(themes, p.name)
 			}
-			r.Result = map[string]any{"config": v, "themes": themes, "monitors": dashboardMonitors(v), "image": dashboardPanelImage(v, 1)}
+			r.Result = map[string]any{"config": v, "indicator": indicatorEnabled.Checked(), "themes": themes, "monitors": dashboardMonitors(v), "image": dashboardPanelImage(v, 1)}
 		case "panel_live", "panel_preview", "panel_preset", "panel_reset", "panel_save":
 			if !editor.active {
 				r.Error = "Nexora: panel editor is closed"
@@ -1247,7 +1255,7 @@ func runUI(s *Server, reset func(), bt windows.Handle) {
 		s.mu.Lock()
 		bound := s.identity.Install != ""
 		s.mu.Unlock()
-		r.State = map[string]any{"update": updates, "en": uiEnglish, "language": savedLanguage, "status": status.Text(), "online": statusDot.TextColor() == mdColor(mdSuccess), "cards": cards, "recent": recent, "link": phoneLink, "progress": video.Text(), "incoming": uploadStatus.Text(), "busy": busy, "receiving": receivingNow, "feedback": feedback.Text(), "clipboard": clipboardStatus.Text(), "ip": lanIPBox.Text(), "lan": s.lanActive(), "bound": bound, "hide": hide.Checked(), "direct": prewarmEnabled.Checked(), "indicator": indicatorEnabled.Checked(), "auto": autostart.Checked(), "notice": dashboardNotice, "navigation": host.navigation, "route": host.route}
+		r.State = map[string]any{"phone": s.phoneState(), "update": updates, "en": uiEnglish, "language": savedLanguage, "status": status.Text(), "online": statusDot.TextColor() == mdColor(mdSuccess), "cards": cards, "recent": recent, "link": phoneLink, "progress": video.Text(), "incoming": uploadStatus.Text(), "busy": busy, "receiving": receivingNow, "feedback": feedback.Text(), "clipboard": clipboardStatus.Text(), "ip": lanIPBox.Text(), "lan": s.lanActive(), "bound": bound, "hide": hide.Checked(), "direct": prewarmEnabled.Checked(), "indicator": indicatorEnabled.Checked(), "auto": autostart.Checked(), "notice": dashboardNotice, "navigation": host.navigation, "route": host.route}
 		return r
 	}
 	showDashboard := func(route string) {
@@ -1275,6 +1283,14 @@ func runUI(s *Server, reset func(), bt windows.Handle) {
 	} else {
 		defer pop.dispose()
 		pop.mediaCommand = s.enqueueMedia
+		s.phoneNotify = func() {
+			syncUI(func() {
+				if pop != nil && !pop.disposed {
+					_, online := s.radioInfo()
+					updateConnection(online && (listening.Load() || s.lanActive()))
+				}
+			})
+		}
 		s.mediaNotify = func(v mediaSnapshot) {
 			syncUI(func() {
 				if pop != nil && !pop.disposed {
@@ -1414,6 +1430,7 @@ func runUI(s *Server, reset func(), bt windows.Handle) {
 			zone.noticeReturn = nil
 			win.ShowWindow(zone.win.Handle(), win.SW_HIDE)
 		}
+		dockPhone = phoneSnapshot{}
 		panelConnection.update(false, false, time.Now(), true)
 		tray.SetVisible(false)
 		m.Hide()
@@ -1763,6 +1780,9 @@ func runUI(s *Server, reset func(), bt windows.Handle) {
 					wakeStatus = localText("Bluetooth не используется")
 					prewarmEnabled.SetVisible(false)
 				} else {
+					if linked && b.bleData && !prewarmEnabled.Checked() {
+						proximityText = "BLE · GATT"
+					}
 					nearStatus = proximityText
 					prewarmStatus = "Wi-Fi Direct · " + nearPublisher.label()
 					wakeStatus = "GATT · " + wakeText

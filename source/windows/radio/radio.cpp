@@ -222,12 +222,19 @@ std::string status_text(GattCommunicationStatus status) {
 }
 constexpr guid service_id{0x63de1b89,0xe09b,0x47b4,{0x9f,0x06,0x84,0x2a,0xa8,0xc1,0x66,0xad}};
 constexpr guid channel_id{0x7216fb42,0x171c,0x4efa,{0xbb,0x02,0xb2,0x66,0x4a,0x8f,0x84,0xd1}};
-void gatt(State& state,std::wstring const& addr,std::wstring const& kind) {
+constexpr guid data_id{0x2a49e885,0xc3eb,0x4ca3,{0x90,0xac,0xe9,0x7d,0x67,0x71,0xe6,0xc1}};
+void gatt(std::shared_ptr<State> shared,std::wstring const& addr,std::wstring const& kind) {
+    State& state=*shared;
+    std::weak_ptr<State> weak=shared;
+    GattCharacteristic data{nullptr};
+    event_token onData{},onStatus{};
     std::string stage="address";
     BluetoothLEDevice device{nullptr};
     GattDeviceService service{nullptr};
     GattSession session{nullptr};
     Finally cleanup{[&]{
+        if(data&&onData.value){try{data.ValueChanged(onData);}catch(...){}}
+        if(device&&onStatus.value){try{device.ConnectionStatusChanged(onStatus);}catch(...){}}
         if(session){try{session.MaintainConnection(false);}catch(...){}}
         if(service){try{service.Close();}catch(...){}}
         if(device){try{device.Close();}catch(...){}}
@@ -255,6 +262,49 @@ void gatt(State& state,std::wstring const& addr,std::wstring const& kind) {
         try{session=service.Session();if(session&&session.CanMaintainConnection())session.MaintainConnection(true);}catch(...){}
         std::string ticket;
         while(state.next_ticket(ticket)) {
+            if(ticket=="SUB"){
+                // Only requested after the paired Android peer confirms the wake ticket.
+                stage="subscribe";
+                try{
+                    auto found=await(state,service.GetCharacteristicsForUuidAsync(data_id,BluetoothCacheMode::Uncached));
+                    if(found.Status()!=GattCommunicationStatus::Success || !found.Characteristics().Size()){state.emit("LEGACY"); continue;}
+                    data=found.Characteristics().GetAt(0);
+                    onData=data.ValueChanged([weak](GattCharacteristic const&,GattValueChangedEventArgs const& args) noexcept {
+                        try{ if(auto p=weak.lock()){
+                            auto bytes=args.CharacteristicValue();
+                            if(bytes.Length()>=3 && bytes.Length()<=512)
+                                p->emit("RX "+to_string(CryptographicBuffer::EncodeToBase64String(bytes)));
+                        }}catch(...){}
+                    });
+                    auto sub=await(state,data.WriteClientCharacteristicConfigurationDescriptorAsync(GattClientCharacteristicConfigurationDescriptorValue::Indicate));
+                    if(sub!=GattCommunicationStatus::Success){state.emit("LEGACY");continue;}
+                    onStatus=device.ConnectionStatusChanged([weak](BluetoothLEDevice const& dev,auto const&) noexcept {
+                        try{if(dev.ConnectionStatus()==BluetoothConnectionStatus::Disconnected)
+                            if(auto p=weak.lock())p->request_stop();}catch(...){}
+                    });
+                    state.emit("PIPE");
+                }catch(Cancelled const&){throw;}catch(...){state.emit("LEGACY");}
+                continue;
+            }
+            if(ticket.size()>1 && ticket[0]=='D' && (ticket.size()!=24)){
+                stage="data";
+                if(!data){fail("NoData");return;}
+                auto payload=CryptographicBuffer::DecodeFromBase64String(to_hstring(ticket.substr(1)));
+                auto reader=DataReader::FromBuffer(payload);
+                auto pdu=session?session.MaxPduSize():23;
+                uint32_t step=std::min(180,std::max(18,int(pdu)-5));
+                for(uint32_t seq=0;reader.UnconsumedBufferLength();seq++){
+                    if(state.stop)return;
+                    auto size=std::min(step,reader.UnconsumedBufferLength());
+                    DataWriter writer;
+                    writer.ByteOrder(ByteOrder::BigEndian);
+                    writer.WriteUInt16(uint16_t(seq | (size==reader.UnconsumedBufferLength()?0x8000:0)));
+                    writer.WriteBuffer(reader.ReadBuffer(size));
+                    auto sent=await(state,data.WriteValueWithResultAsync(writer.DetachBuffer(),GattWriteOption::WriteWithResponse));
+                    if(sent.Status()!=GattCommunicationStatus::Success){fail("Write");return;}
+                }
+                continue;
+            }
             stage="input";
             if(ticket.size()!=24){fail("InvalidLength");return;}
             auto buffer=CryptographicBuffer::DecodeFromBase64String(to_hstring(ticket));
@@ -280,7 +330,7 @@ void worker(std::shared_ptr<State> state,Mode mode,std::wstring a,std::wstring b
         Finally uninit{[]{uninit_apartment();}};
         if(mode==Mode::publisher)publisher(*state,a,b);
         else if(mode==Mode::scanner)scanner(state);
-        else gatt(*state,a,b);
+        else gatt(state,a,b);
     }catch(Cancelled const&){}catch(hresult_error const& e){
         auto hr=code(static_cast<uint32_t>(e.code().value));
         if(mode==Mode::publisher)state->emit("ERR "+hr.substr(2));
@@ -324,12 +374,13 @@ RADIO_API int32_t PB_RadioRead(void* handle,char* buffer,uint32_t capacity,uint3
 }
 RADIO_API int32_t PB_RadioWrite(void* handle,char const* ticket,uint32_t length) noexcept {
     try {
-        if(!handle||!ticket||length!=24)return -2;
+        if(!handle||!ticket||length<3||length>43705)return -2;
+        if(length!=24 && !(length==3&&!std::memcmp(ticket,"SUB",3)) && ticket[0]!='D')return -2;
         auto* session=static_cast<Session*>(handle);
         if(session->mode!=Mode::gatt)return -2;
         auto& state=*session->state;
         std::lock_guard lock(state.mutex);
-        if(state.stop||state.finished||state.tickets.size()>=2)return -1;
+        if(state.stop||state.finished||state.tickets.size()>=8)return -1;
         state.tickets.emplace_back(ticket,length);state.cv.notify_all();return 1;
     }catch(...){return -2;}
 }

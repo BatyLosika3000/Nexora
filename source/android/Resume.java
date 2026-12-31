@@ -20,6 +20,8 @@ public final class Resume extends BroadcastReceiver {
   c.stopService(new Intent(c,Hotspot.class));
  }
  public void onReceive(Context c,Intent i){
-  if(Intent.ACTION_BOOT_COMPLETED.equals(i.getAction())||Intent.ACTION_MY_PACKAGE_REPLACED.equals(i.getAction()))resume(c);
+  if(Intent.ACTION_BOOT_COMPLETED.equals(i.getAction())||Intent.ACTION_MY_PACKAGE_REPLACED.equals(i.getAction())){
+   Relay.beginRecovery(c);resume(c);
+  }
  }
 }

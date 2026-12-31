@@ -180,7 +180,7 @@ func (s *radioSession) stop() {
 func (s *radioSession) send(ticket string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.handle == 0 || len(ticket) != 24 {
+	if s.handle == 0 || (len(ticket) != 24 && ticket != "SUB" && !(len(ticket) > 1 && len(ticket) <= 43705 && ticket[0] == 'D')) {
 		return fmt.Errorf("%s", localText("WinRT: GATT недоступен"))
 	}
 	select {

@@ -782,6 +782,24 @@ func (e *edgeNotice) paintBadge(mid, h, badge float64, now time.Time, animate bo
 	l := &e.layer
 	apps := islandAppNotes(e.unread)
 	count := edgeUnreadCount(e.unread)
+	if phoneShown() && (count == 0 || !appearance.PhoneIdleOnly) {
+		center := mid
+		if count > 0 {
+			side := -1.
+			if appearance.PhoneRight {
+				side = 1
+			}
+			center += side * (float64(len(apps))*34 + 52 + 16) / 2
+			mid -= side * (appearance.widgetWidth() + 16) / 2
+			l.box(center-side*(appearance.widgetWidth()/2+8), h/2, 1, 16, .5, appearance.muted(), .45*badge)
+		}
+		appearance.paintPhone(l.edgeBuffer, center, h, badge, dockPhone)
+		if count == 0 {
+			e.closingCount = 0
+			e.closingApps = nil
+			return
+		}
+	}
 	if count > 0 && animate {
 		// Retain the glyphs only, never the action, message text or local file paths.
 		for i, n := range apps {
@@ -825,7 +843,7 @@ func (e *edgeNotice) paintBadge(mid, h, badge float64, now time.Time, animate bo
 	e.text(label, true, e.ink, x+12, h/2-14+5*(1-q), 36, 28, badge*q, win.DT_CENTER)
 }
 func (e *edgeNotice) returnFrame(link bool) islandFrame {
-	return compactReturnFrame(e.playerVisibility, e.historyFirst, edgeUnreadCount(e.unread), len(islandAppNotes(e.unread)), link)
+	return dockFrame(compactReturnFrame(e.playerVisibility, e.historyFirst, edgeUnreadCount(e.unread), len(islandAppNotes(e.unread)), link))
 }
 func (e *edgeNotice) showFull(now time.Time) {
 	e.historyFirst = false
@@ -1013,7 +1031,7 @@ func (e *edgeNotice) clear() {
 	}
 }
 func (e *edgeNotice) compactTarget() islandFrame {
-	return panelCompactFrame(edgeUnreadCount(e.unread), len(islandAppNotes(e.unread)), panelLinkVisible())
+	return dockFrame(panelCompactFrame(edgeUnreadCount(e.unread), len(islandAppNotes(e.unread)), panelLinkVisible()))
 }
 func (e *edgeNotice) retreat(now time.Time) {
 	if e.mediaShown && e.media.Session != "" && e.active != &e.player && e.pending == nil && !(e.historyFirst && len(e.unread) > 0) {

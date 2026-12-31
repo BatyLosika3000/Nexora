@@ -17,7 +17,7 @@ final class LanPulse {
   boolean probe=!confirmed(peer,now);
   if(probe&&now<retryAt)return false;
   if(probe)retryAt=now+60000;
-  host=peer;current=ticket;expires=now+RadioTiming.EVENT_LEASE_MS;
+  host=peer;current=ticket;expires=now+(probe?RadioTiming.EVENT_LEASE_MS:RadioTiming.QUIET_LEASE_MS);
   return true;
  }
  synchronized boolean accept(String peer,long now,byte[] data,int length){

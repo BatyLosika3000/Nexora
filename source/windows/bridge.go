@@ -5,6 +5,11 @@ import (
 )
 
 type Beacon struct {
+	Listener                                                      int
+	ScreenOn                                                      *bool
+	Eco, Charging, Locked                                         bool
+	Battery                                                       int
+	bleData                                                       bool
 	LANLocal                                                      string `json:"-"`
 	LanTicket                                                     string
 	LanProbe                                                      bool
@@ -37,6 +42,7 @@ type radio struct {
 	info            Beacon
 	last            time.Time
 	eventLease      bool
+	quiet           bool
 	persistentLease bool
 	request         string
 	until           time.Time
@@ -56,6 +62,9 @@ func (r *radio) fresh(now time.Time) bool {
 	if r.persistentLease {
 		lease = 22 * time.Second
 	}
+	if r.quiet {
+		lease = quietLease
+	}
 	return !r.last.IsZero() && now.Sub(r.last) < lease
 }
 
@@ -64,6 +73,7 @@ func (r *radio) heartbeat(b Beacon) map[string]string {
 		r.request = ""
 	}
 	r.eventLease = false
+	r.quiet = false
 	r.persistentLease = b.PersistentRadio
 	r.info = b
 	r.last = time.Now()

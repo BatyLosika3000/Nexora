@@ -13,6 +13,7 @@ import (
 
 // This configuration contains appearance only, never pairing information.
 type panelAppearance struct {
+	phoneStyle
 	dockStyle
 	Floating   bool   `json:"floating,omitempty"`
 	Theme      string `json:"theme,omitempty"`
@@ -35,6 +36,7 @@ func defaultPanelAppearance() panelAppearance {
 }
 func (a panelAppearance) normalized() panelAppearance {
 	a.dockStyle = a.dockStyle.bounded()
+	a.phoneStyle = a.phoneStyle.boundedPhone()
 	a.Scale = max(50, min(140, a.Scale))
 	for i, x := range a.ModeScale {
 		if x != 0 {

@@ -35,6 +35,7 @@ type Note struct {
 	received             *receivedPaths
 }
 type packet struct {
+	IconKey                                 string
 	Commit                                  string
 	Install, Model                          string
 	Radio                                   *Beacon
@@ -54,10 +55,15 @@ type packet struct {
 	Ack, Result string
 }
 type Server struct {
+	phoneNotify       func()
+	lastPhone         phoneSnapshot
+	icons             map[string]string
 	lanMu             sync.Mutex
 	lanCancel         context.CancelFunc
 	lanHint           string
 	lanChanged        chan struct{}
+	lanDemand         chan struct{}
+	lanLink           *lanChannel
 	media             mediaSnapshot
 	mediaAt           time.Time
 	mediaPending      mediaCommand
@@ -123,7 +129,9 @@ func (s *Server) set(id Identity) {
 	s.discardIdleLocked()
 	s.lastDirectSession = ""
 	s.wakeReady = false
+	s.icons = nil
 	s.radio = radio{}
+	s.publishPhone(phoneSnapshot{})
 	s.media = mediaSnapshot{}
 	s.mediaAt = time.Time{}
 	s.mediaPending = mediaCommand{}
@@ -137,6 +145,17 @@ func (s *Server) set(id Identity) {
 	s.invalidOrder = nil
 	s.closed = nil
 	s.closeOrder = nil
+}
+
+// Caller holds Server.mu. The callback only queues work on the UI thread.
+func (s *Server) publishPhone(next phoneSnapshot) {
+	if next == s.lastPhone {
+		return
+	}
+	s.lastPhone = next
+	if s.phoneNotify != nil {
+		s.phoneNotify()
+	}
 }
 func (s *Server) process(p packet) map[string]string {
 	s.expire()
@@ -197,6 +216,7 @@ func (s *Server) process(p packet) map[string]string {
 			s.updateMedia(mediaSnapshot{})
 		}
 		result := s.mediaReply(s.dropHeartbeat(*p.Radio))
+		s.publishPhone(snapshotPhone(*p.Radio, true, s.wakeReady && p.Radio.bleData))
 		if closedAck != "" {
 			result["ClosedAck"] = closedAck
 		}
@@ -242,6 +262,20 @@ func (s *Server) process(p packet) map[string]string {
 		}
 		if len(n.ID) != 36 || n.App == "" || len(n.Body) > 8192 {
 			return nil
+		}
+		if len(p.IconKey) == 36 {
+			if n.Icon != "" {
+				if s.icons == nil || len(s.icons) >= 64 {
+					s.icons = make(map[string]string)
+				}
+				s.icons[p.IconKey] = n.Icon
+			} else {
+				n.Icon = s.icons[p.IconKey]
+			}
+			ok["ID"] = n.ID
+			if n.Icon != "" {
+				ok["IconSaved"] = "1"
+			}
 		}
 		if s.closed[n.ID] {
 			return ok
@@ -333,10 +367,11 @@ func (s *Server) session(c io.ReadWriter) {
 			s.mu.Unlock()
 			return
 		}
-		if a, ok := c.(interface{ markAuthenticated() }); ok {
+		if a, ok := c.(interface{ markAuthenticated() }); ok && (!network || p.Radio != nil) {
 			a.markAuthenticated()
 		}
 		if p.Radio != nil {
+			_, p.Radio.bleData = c.(*bleStream)
 			p.Radio.LAN = network
 			p.Radio.LANPeer = ""
 			if ch, ok := c.(*lanChannel); ok {

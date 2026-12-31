@@ -42,7 +42,7 @@ final class LanLink {
   return e!=null&&!e.closed&&e.udp!=null&&e.pulse.confirmed(lastHost,SystemClock.elapsedRealtime());
  }
  static final Object guard=new Object();
- static boolean connected(){return lastOK!=0&&SystemClock.elapsedRealtime()-lastOK<22000;}
+ static boolean connected(){return lastOK!=0&&SystemClock.elapsedRealtime()-lastOK<RadioTiming.QUIET_LEASE_MS;}
  static boolean privateIP(String value){
   if(value==null||!value.matches("[0-9]{1,3}(\\.[0-9]{1,3}){3}"))return false;
   String[] parts=value.split("\\.");int[] n=new int[4];

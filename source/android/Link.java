@@ -26,6 +26,22 @@ final class Link {
  static synchronized JSONObject exchange(String[] p,JSONObject payload)throws Exception{
  byte[] json=Personal.identify(payload);
  if(p.length==3&&"PBL1".equals(p[0]))return LanLink.exchange(p,json);
+  Hotspot h=Hotspot.instance;
+  BleData ble=h!=null&&h.live&&String.join("|",p).equals(h.pair)&&h.pair.equals(PairStore.get())?h.proximity.wake.data:null;
+  boolean beacon=payload.has("Radio");
+  boolean allow=payload.has("App")||payload.has("IDs")||payload.has("Ack")||payload.has("CloseBatch")||payload.has("LinkShare")||payload.has("ClipboardID")||beacon&&h!=null&&!h.transfer&&!h.preparing&&!Upload.busy.get();
+  if(ble!=null&&allow&&ble.fits(json.length)){
+   try{
+    JSONObject reply=ble.exchange(p,json);
+    if(socket!=null&&!h.transfer&&!h.preparing&&!Upload.busy.get()){if(idle!=null)idle.cancel(false);close(socket);socket=null;peer=null;}
+    return reply;
+   }catch(Exception failure){
+    h.proximity.wake.failed(ble);
+    // Retry only idempotent beacons and notifications with server-side ID deduplication.
+    if(!beacon&&!payload.has("App"))throw failure;
+    if(beacon){JSONObject radio=payload.getJSONObject("Radio");radio.put("WakeLinked",false).put("WakeTicket","");json=Personal.identify(payload);}
+   }
+  }
   if(idle!=null)idle.cancel(false);
   String next=p[1]+p[2];
   boolean fresh=socket==null||!next.equals(peer)||!socket.isConnected();

@@ -6,18 +6,24 @@
 <p align="center">Бесплатно · Открытый исходный код · Локальное соединение</p>
 
 <p align="center">
-  <a href="https://github.com/BatyLosika3000/Nexora/releases/download/v1.2.1/Nexora-1.2.1-Windows.zip"><strong>↓ Скачать Windows</strong></a>
+  <a href="https://github.com/BatyLosika3000/Nexora/releases/download/v1.3.0/Nexora-1.3.0-Windows.zip"><strong>↓ Скачать Windows</strong></a>
   &nbsp;·&nbsp;
-  <a href="https://github.com/BatyLosika3000/Nexora/releases/download/v1.2.1/Nexora-1.2.1.apk"><strong>↓ Скачать Android</strong></a>
+  <a href="https://github.com/BatyLosika3000/Nexora/releases/download/v1.3.0/Nexora-1.3.0.apk"><strong>↓ Скачать Android</strong></a>
   &nbsp;·&nbsp;
-  <a href="https://github.com/BatyLosika3000/Nexora/releases/tag/v1.2.1">Описание релиза</a>
+  <a href="https://github.com/BatyLosika3000/Nexora/releases/tag/v1.3.0">Описание релиза</a>
   &nbsp;·&nbsp;
   <a href="README.md">English</a>
 </p>
 
-<p align="center"><strong>v1.2.1</strong> · Стабильная версия · Windows 11 x64 · Android 10+</p>
+<p align="center"><strong>v1.3.0</strong> · Стабильная версия · Windows 11 x64 · Android 10+</p>
 
-> **Обновление до 1.2.1** доступно в настройках с Windows 1.2.0-alpha9 и Android 1.2.0-alpha10. Проверьте обновления на обоих устройствах.
+> **Обновление до 1.3.0** доступно в настройках с Windows 1.2.0-alpha9 и Android 1.2.0-alpha10. Проверьте обновления на обоих устройствах.
+
+### Статус телефона в верхнем доке
+
+Откройте «Верхний док» → «Внешний вид» → «Телефон». Выберите нужные показатели, расставьте их в удобном порядке и нажмите «Сохранить». По умолчанию они скрыты.
+
+![Пример дока с подключением по Wi-Fi, зарядом 67%, блокировкой и статусом уведомлений](docs/screenshots/dock-phone-130.png)
 
 ## Nexora в действии
 
@@ -81,7 +87,7 @@ Windows 11 x64 (Windows 10 не проверялась), Android 10 и нове�
 
 Nexora распространяется под [лицензией MIT](LICENSE). Лицензии сторонних компонентов находятся в [source/windows/licenses](source/windows/licenses).
 
-**Тестовый сетевой режим:** телефон подключается по Wi-Fi, ПК — по Ethernet или Wi-Fi к той же локальной сети. В Windows выберите «Локальная сеть · QR», на Android — «Локальная сеть (Wi-Fi / Ethernet)». Bluetooth не нужен. Требуется проверка на реальных устройствах, интернет-режим не добавлен.
+**Локальная сеть.** Телефон подключается по Wi-Fi, ПК — по Ethernet или Wi-Fi к той же локальной сети. В Windows выберите «Локальная сеть · QR», на Android — «Локальная сеть (Wi-Fi / Ethernet)». Bluetooth не нужен. Требуется проверка на реальных устройствах, интернет-режим не добавлен.
 
 В режиме LAN ПК сам соединяется с телефоном, даже при получении файлов. Правила брандмауэра и профиль Windows не меняются. При необходимости IP телефона можно указать в настройках Nexora.
 

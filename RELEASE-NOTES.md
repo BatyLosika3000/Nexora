@@ -1,11 +1,16 @@
-## Nexora 1.2.1
+## Nexora 1.3.0
 
-- **Windows x64** — при закрытии окна настроек завершается отдельный процесс интерфейса. Nexora продолжает работать в трее. При сворачивании окно остаётся в памяти.
-- **Android** — команда «Отправить на ПК» для выделенного текста в совместимых приложениях. Через «Поделиться» можно передать несколько фото и отдельно скопировать подпись в буфер ПК. Для изображений и TXT доступно «Открыть с помощью».
-- **Обновление** — в Windows с 1.2.0-alpha9 и на Android с 1.2.0-alpha10 проверьте обновления на каждом устройстве и подтвердите установку. Промежуточные версии не требуются.
+- **Верхний док Windows.** В разделе «Верхний док» → «Внешний вид» → «Телефон» выберите показатели заряда, питания, соединения, блокировки, экрана и службы уведомлений. Можно настроить порядок, интервалы, цвет и порог низкого заряда. По умолчанию показатели скрыты.
+- **Чёткие проценты и значки.** Док и предпросмотр рисуют цифры из контуров шрифта в размере экрана. У значков сглажены края.
+- **Связь.** В режиме Bluetooth + Wi-Fi поддерживается фоновый обмен через BLE и предварительная подготовка Wi-Fi Direct при сближении устройств. В режиме локальной сети при отправке файла, текста или ссылки ПК ждёт восстановления связи до 25 секунд.
+- **Android.** При сохранённом доступе к уведомлениям Nexora запрашивает повторное подключение службы после обновления. Если Android его задерживает, в приложении доступна кнопка «Переподключить службу».
 
-### Windows and Android
+Откройте «Настройки» → «Обновления» на обоих устройствах. Прямое обновление доступно с 1.2.0-alpha9 на Windows и с 1.2.0-alpha10 на Android. Для установки вручную распакуйте ZIP, оставьте DLL рядом с EXE и установите APK из этого релиза поверх прежней версии.
 
-Closing the Windows dashboard releases its separate UI process while the tray app stays active. Android adds a selection menu action, optional caption copying when sharing images, and Open with support for images and plain text files. Check for updates on both devices.
+## Windows and Android
 
-For a new installation, extract the Windows ZIP and run Nexora-1.2.1.exe alongside Nexora.Radio.dll. Install Nexora-1.2.1.apk on Android. The Windows executable is unsigned.
+Customise phone status indicators in the top dock. The live view and preview use native-size glyphs. Bluetooth mode adds background BLE traffic and nearby Wi-Fi Direct preparation. LAN transfers can wait up to 25 seconds for reconnection. Android retries notification listener binding after updates when permission is already granted.
+
+Update both devices. For a manual installation, extract the ZIP, run Nexora-1.3.0.exe alongside Nexora.Radio.dll and install Nexora-1.3.0.apk over the previous app. Android uses the same signing certificate as 1.2.1. Windows binaries have no Authenticode signature.
+
+Android certificate SHA-256 `3eae7509876e2c4325ade2619cc3374c521fe2406ae0e0a6c91253cabe5dd8c2`

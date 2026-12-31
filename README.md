@@ -6,18 +6,24 @@
 <p align="center">Free and open source · Local connection · No subscriptions</p>
 
 <p align="center">
-  <a href="https://github.com/BatyLosika3000/Nexora/releases/download/v1.2.1/Nexora-1.2.1-Windows.zip"><strong>↓ Download Windows</strong></a>
+  <a href="https://github.com/BatyLosika3000/Nexora/releases/download/v1.3.0/Nexora-1.3.0-Windows.zip"><strong>↓ Download Windows</strong></a>
   &nbsp;·&nbsp;
-  <a href="https://github.com/BatyLosika3000/Nexora/releases/download/v1.2.1/Nexora-1.2.1.apk"><strong>↓ Download Android</strong></a>
+  <a href="https://github.com/BatyLosika3000/Nexora/releases/download/v1.3.0/Nexora-1.3.0.apk"><strong>↓ Download Android</strong></a>
   &nbsp;·&nbsp;
-  <a href="https://github.com/BatyLosika3000/Nexora/releases/tag/v1.2.1">Release notes</a>
+  <a href="https://github.com/BatyLosika3000/Nexora/releases/tag/v1.3.0">Release notes</a>
   &nbsp;·&nbsp;
   <a href="README.ru.md">Русский</a>
 </p>
 
-<p align="center"><strong>v1.2.1</strong> · Stable release · Windows 11 x64 · Android 10+</p>
+<p align="center"><strong>v1.3.0</strong> · Stable release · Windows 11 x64 · Android 10+</p>
 
-> **Upgrade to 1.2.1** from Windows 1.2.0-alpha9 or Android 1.2.0-alpha10 and later through Settings → Updates on each device.
+> **Upgrade to 1.3.0** from Windows 1.2.0-alpha9 or Android 1.2.0-alpha10 and later through Settings → Updates on each device.
+
+### Phone status in the top dock
+
+Open the top dock appearance editor and select Phone. Choose which indicators to show, arrange them and save. They are hidden by default.
+
+![Dock preview with Wi-Fi, 67% battery, lock and notification indicators](docs/screenshots/dock-phone-130.png)
 
 ## See Nexora in action
 
@@ -85,7 +91,7 @@ Download the Windows ZIP and Android APK from [Releases](https://github.com/Baty
 
 Nexora is distributed under the [MIT License](LICENSE). Third-party notices are in [source/windows/licenses](source/windows/licenses).
 
-**Local network mode:** select Local network · QR on Windows and Local network (Wi-Fi / Ethernet) during Android setup. Both devices must be on the same accessible local network. No remote internet relay. This build requires physical testing.
+**Local network mode.** Select Local network · QR on Windows and Local network (Wi-Fi / Ethernet) during Android setup. Both devices must be on the same accessible local network. No remote internet relay. This build requires physical testing.
 
 In LAN mode Windows connects to the phone, even for incoming files. No firewall rules or Windows network profiles are modified. Optional manual phone IP is available in Nexora settings.
 

@@ -20,6 +20,7 @@ type publisherCache struct {
 }
 
 var nearPublisher publisherCache
+var arrived = make(chan struct{}, 1)
 
 func init() {
 	warmReady = func() bool { return nearPublisher.label() == localText("сеть подготовлена") }
@@ -71,12 +72,43 @@ func (w *publisherCache) loop(ctx context.Context, s *Server) {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
+		case <-arrived:
 		}
 		now := time.Now()
 		p, busy := s.prewarmSnapshot(now)
+		w.mu.Lock()
+		// Avoid enumerating adapters for idle, far away or LAN-only peers.
+		if !p.approaching(now) {
+			if w.pub != nil {
+				w.stopLocked()
+			}
+			status := localText("ожидание близости BLE")
+			if !p.enabled {
+				status = localText("выключена")
+			} else if p.present() {
+				status = localText("по запросу")
+			}
+			w.status.Store(status)
+			w.mu.Unlock()
+			continue
+		}
+		if w.pub == nil && !busy && p.age > directStatusFresh && !now.Before(w.retry) {
+			// A quiet phone may have moved without a new network report.
+			// Ring only once per approach, then wait for a real response.
+			if w.requestAt.Before(p.arrival) {
+				s.mu.Lock()
+				if s.radio.info.Session == p.beacon.Session && s.prewarmEnabled && !s.radio.info.LAN {
+					s.ring()
+				}
+				s.mu.Unlock()
+				w.requestAt = now
+			}
+			w.status.Store(localText("уточняю сеть телефона"))
+			w.mu.Unlock()
+			continue
+		}
 		ips, routes := addresses(), wifiRoutes()
 		reason := p.reason(ips, routes, physicalWiFiSource, localWiFiSource)
-		w.mu.Lock()
 		if w.pub != nil {
 			dead := false
 			select {
@@ -108,18 +140,7 @@ func (w *publisherCache) loop(ctx context.Context, s *Server) {
 			w.mu.Unlock()
 			continue
 		}
-		// Idle radio reports arrive every 8 s. Refresh older information
-		// through authenticated GATT before creating a new publisher.
 		if p.age > directStatusFresh {
-			w.status.Store(localText("уточняю сеть телефона"))
-			if now.Sub(w.requestAt) >= 4*time.Second {
-				s.mu.Lock()
-				if s.radio.info.Session == p.beacon.Session {
-					s.ring()
-				}
-				s.mu.Unlock()
-				w.requestAt = now
-			}
 			w.mu.Unlock()
 			continue
 		}
@@ -190,7 +211,7 @@ func (r *scannerState) run(ctx context.Context, s *Server) {
 		case <-tick.C:
 		}
 		s.mu.Lock()
-		enabled := s.proximity.enabled && s.radio.info.Proximity && s.radio.fresh(time.Now())
+		enabled := s.proximity.enabled && s.radio.info.Proximity && s.radio.fresh(time.Now()) && !(s.radio.quiet && s.wakeReady && !s.prewarmEnabled)
 		s.mu.Unlock()
 		if !enabled {
 			r.status.Store(localText("ожидание телефона / разрешения"))
@@ -210,7 +231,7 @@ func (r *scannerState) run(ctx context.Context, s *Server) {
 				return
 			case <-tick.C:
 				s.mu.Lock()
-				enabled = s.proximity.enabled && s.radio.info.Proximity && s.radio.fresh(time.Now())
+				enabled = s.proximity.enabled && s.radio.info.Proximity && s.radio.fresh(time.Now()) && !(s.radio.quiet && s.wakeReady && !s.prewarmEnabled)
 				s.mu.Unlock()
 				if !enabled {
 					cancel()
@@ -276,6 +297,7 @@ func (r *scannerState) scan(ctx context.Context, s *Server) {
 		}
 		s.mu.Lock()
 		before := s.proximity.last
+		previousArrival := s.proximity.arrival
 		tag := parts[1]
 		if parts[0] == "UUID" {
 			tag = proximityUUIDToken(tag)
@@ -289,6 +311,12 @@ func (r *scannerState) scan(ctx context.Context, s *Server) {
 					if len(parts) == 5 && (parts[4] == "Random" || parts[4] == "Public") {
 						s.proximity.kind = parts[4]
 					}
+				}
+			}
+			if previousArrival != s.proximity.arrival && s.prewarmEnabled {
+				select {
+				case arrived <- struct{}{}:
+				default:
 				}
 			}
 			accepted++
