@@ -84,9 +84,9 @@ final class UploadSheet {
   progress.setIndeterminate(false);progress.setProgress(success?100:0,true);
   progress.setProgressTintList(ColorStateList.valueOf(success?style.palette.success:style.palette.error));
   cancel.setEnabled(true);cancel.setText(Lang.t("Закрыть"));
-  cancel.setOnClickListener(v->{dialog.dismiss();a.finish();});
-  dialog.setCancelable(true);dialog.setOnCancelListener(d->a.finish());
-  if(success)cancel.postDelayed(()->{if(dialog.isShowing()){dialog.dismiss();a.finish();}},1600);
+  cancel.setOnClickListener(v->{dialog.dismiss();if(!(a instanceof Main))a.finish();});
+  dialog.setCancelable(true);dialog.setOnCancelListener(d->{if(!(a instanceof Main))a.finish();});
+  if(success)cancel.postDelayed(()->{if(dialog.isShowing()){dialog.dismiss();if(!(a instanceof Main))a.finish();}},1600);
  }
  void setMessage(String value){
   String channel=value.startsWith("Bluetooth")?"Bluetooth":value.startsWith("Wi-Fi")||value.startsWith(Lang.t("Подключение"))?"Wi-Fi":Lang.t("Подготовка");

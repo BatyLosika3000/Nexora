@@ -331,10 +331,32 @@ function WindowButtons({t}){
  return <div className="window-buttons" onDoubleClick={e=>e.stopPropagation()}>
  <Action aria-label={t('Свернуть окно','Minimise')} title={t('Свернуть окно','Minimise')} icon={<Minus/>} onClick={()=>api()?.Minimise()}/>
  <Action aria-label={restore} title={restore} icon={max?<Copy/>:<Square/>} onClick={()=>api()?.ToggleMaximise()}/>
- <Action className="window-close" aria-label={t('Закрыть окно','Close window')} title={t('Закрыть окно','Close window')} icon={<X/>} onClick={()=>api()?.Hide()}/>
+ <Action className="window-close" aria-label={t('Закрыть окно','Close window')} title={t('Закрыть окно · синхронизация останется в трее','Close window · keep syncing in the tray')} icon={<X/>} onClick={()=>api()?.Hide()}/>
  </div>
 }
+function RemoteConsent({prompt,t,finish}){
+ const ref=useRef(null)
+ useLayoutEffect(()=>{
+  const el=ref.current
+  el.showModal()
+  el.querySelector('button').focus()
+  const timer=setTimeout(()=>finish(false),90000)
+  return ()=>{clearTimeout(timer);el.close()}
+ },[prompt])
+ const always=prompt.mode==='always'
+ return <dialog className="remote-permission" ref={ref} aria-labelledby="grant-title" aria-describedby="grant-scope" onCancel={e=>{e.preventDefault();finish(false)}}>
+  <div className="remote-peer"><Smartphone/><div><small>Screen</small><strong dir="auto">{prompt.phone||t('Сопряжённый телефон','Paired phone')}</strong></div></div>
+  <h2 id="grant-title">{always?t('Всегда разрешать управление ПК?','Always allow PC control?'):t('Разрешить доступ на 15 минут?','Allow access for 15 minutes?')}</h2>
+  <p id="grant-scope">{t("Телефон увидит весь основной экран, включая уведомления Nexora и личные данные, и сможет управлять мышью и вводить текст. ","The phone can see your entire primary screen including Nexora notifications and private data, use the mouse and enter text. ")}{always?t("Разрешение сохранится после перезапуска.","Permission persists after restart."):t("Доступ на 15 минут.","Access lasts 15 minutes.")}</p>
+  <p className="grant-detail">{t('Доступ работает, пока Nexora запущена и Windows разблокирована. UAC и защищённые окна недоступны. Отозвать доступ можно здесь или в трее.','Requires Nexora and an unlocked PC. UAC and protected windows stay private. Revoke here or from the system tray.')}</p>
+  <div className="row"><Action onClick={()=>finish(false)}>{t('Отмена','Cancel')}</Action><Action primary onClick={()=>finish(true)}>{always?t('Разрешить постоянно','Always allow'):t('Разрешить на 15 минут','Allow for 15 minutes')}</Action></div>
+ </dialog>
+}
 function App(){
+ const [prompt,setPrompt]=useState(null)
+ const askRemote=async mode=>{const r=await act('remote_prepare',mode);if(r.result?.nonce&&r.result.mode===mode)setPrompt(r.result)}
+ const finishRemote=allow=>{if(!prompt)return;setPrompt(null);act('remote_toggle',allow?prompt.mode:'cancel',prompt.nonce)}
+
  const [skin,setSkin]=useState(()=>{try{const id=localStorage.getItem('nexora.skin');if(skins.some(x=>x[0]===id))return id}catch{}return 'orbit'})
  const [still,setStill]=useState(()=>{try{return localStorage.getItem('nexora.still')==='1'}catch{return false}})
  useLayoutEffect(()=>{document.documentElement.dataset.skin=skin;document.documentElement.dataset.still=String(still);try{localStorage.setItem('nexora.skin',skin);localStorage.setItem('nexora.still',still?'1':'0')}catch{}},[skin,still])
@@ -403,7 +425,7 @@ function App(){
  return <div className={small?'shell small':'shell'}>
  <aside><strong onDoubleClick={()=>api().ToggleMaximise()}><Layers/> <span>Nexora</span></strong>
  {[PanelsTopLeft,History,Settings].map((Icon,i)=><button key={homePages[i]} title={names[homePages[i]]} className={active===homePages[i]?'on':''} onClick={()=>go(homePages[i])}><Icon/><span>{names[homePages[i]]}</span></button>)}
- <footer><button title={t('Свернуть меню','Toggle menu')} onClick={()=>F(!small)}><PanelLeft/><span>{t('Свернуть','Collapse')}</span></button><span>1.3.0</span></footer></aside>
+ <footer><button title={t('Свернуть меню','Toggle menu')} onClick={()=>F(!small)}><PanelLeft/><span>{t('Свернуть','Collapse')}</span></button><span>1.4.0</span></footer></aside>
  <main><header onDoubleClick={e=>{if(!e.target.closest('button'))api().ToggleMaximise()}}><div className="header-title">{isSub&&<Action className="back" title={t('Назад','Back')} icon={<ArrowLeft/>} onClick={back}/>}<h1>{names[route]||names.settings}</h1></div><WindowButtons t={t}/></header>
  <Updates u={route==='settings'||isSub?null:s.update} t={t} act={act} banner/>
  {(toast||s.notice)&&<div className="notice" role="status"><span>{toast||s.notice}</span><Action title={t('Закрыть','Dismiss')} icon={<X/>} onClick={()=>{B('');request('notice_clear')}}/></div>}
@@ -413,6 +435,11 @@ function App(){
  {s.phone&&<small>{s.phone.percent>=0&&s.phone.percent<=100?s.phone.percent+'% · ':''}{s.phone.charging?t('Зарядка · ','Charging · '):''}{s.phone.locked?t('Заблокирован','Locked'):t('Разблокирован','Unlocked')}</small>}</div>
   <svg className="wave" viewBox="0 0 400 110" preserveAspectRatio="none">{Array.from({length:24},(_,i)=><path key={i} d={`M0 75 Q90 ${-60+i*6} 195 58 T400 ${38+i*3}`}/>)}</svg></div>
   <div className="grid"><div>
+  <Setting title={t("Экран ПК","PC screen")} icon={<Smartphone/>}>
+   <small>{s.remoteTrusted?t('Этому телефону разрешён постоянный доступ, пока Nexora запущена и ПК разблокирован.','This phone has standing permission while Nexora is running and the PC is unlocked.'):s.remoteEnabled?t('Временный доступ включён.','Temporary sharing is on.'):t('Выберите, как сопряжённый телефон сможет видеть экран и управлять ПК.','Choose how your paired phone can view and control this PC.')}{s.remoteEnabled&&s.remoteShortcut?' · Ctrl+Alt+F9':''}</small>
+   <div className="row">{s.remoteEnabled?<Action primary onClick={()=>act('remote_toggle','off')}>{t('Отозвать доступ','Revoke access')}</Action>:<Action disabled={!s.bound} onClick={()=>askRemote('on')}>{t('На 15 минут','For 15 minutes')}</Action>}{!s.remoteTrusted&&<Action primary disabled={!s.bound} onClick={()=>askRemote('always')}>{t('Всегда разрешать этому телефону','Always allow this phone')}</Action>}</div>
+   {s.remoteEnabled&&<small>{t("На телефоне откройте «Обзор» → «Экран ПК».","On your phone open Overview → PC screen.")}</small>}
+  </Setting>
   <Setting title={t('На телефон','To phone')} icon={<ArrowUpRight/>}>
   <div className="row"><Action primary disabled={picking||s.busy} icon={<FileUp/>} onClick={chooseFile}>{t('Выбрать файл','Choose file')}</Action><Action disabled={s.busy} icon={<Clipboard/>} onClick={()=>act('clip')}>{t('Из буфера','Clipboard')}</Action></div>
   <form onSubmit={e=>{e.preventDefault();act('url',url)}}><Link2/><input value={url} onChange={e=>U(e.target.value)} placeholder="https://…" required type="url"/><button disabled={s.busy} title={t('Отправить','Send')}><ArrowRight/></button></form>
@@ -438,6 +465,7 @@ function App(){
   <Updates u={s.update} t={t} act={act}/>
   <Setting title={t('Приложение','Application')} icon={<Settings/>}>{toggle('auto',t('Автозапуск в трее','Start in tray'))}
    <div className="languages" role="group" aria-label={t('Язык','Language')}>{['ru','en'].map(code=><button key={code} aria-pressed={(s.language||(s.en?'en':'ru'))===code} onClick={()=>act('language',code)}>{code==='ru'?'Русский':'English'}</button>)}</div>
+   <Action className="danger" icon={<X/>} onClick={()=>act('exit_request')}>{t('Выйти из Nexora','Exit Nexora')}</Action>
    {s.language&&s.language!==(s.en?'en':'ru')&&<small>{t('Перезапусти Nexora для смены языка.','Restart Nexora to change language.')}</small>}
   </Setting>
  </div><div>
@@ -455,6 +483,6 @@ function App(){
    {nav('diag',t('Диагностика','Diagnostics'),<Radio/>)}<Action className="danger" onClick={()=>go('reset')}>{t('Сбросить связь','Reset pairing')}</Action></details>
   </Setting>
  </div></div>}
- </div></div><div id="editorfooter"/></main></div>
+ </div></div><div id="editorfooter"/></main>{prompt&&<RemoteConsent prompt={prompt} t={t} finish={finishRemote}/>}</div>
 }
 createRoot(document.getElementById('root')).render(<App/>)

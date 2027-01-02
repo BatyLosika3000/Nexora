@@ -21,6 +21,7 @@ final class RadioTiming {
   if(!events||recent)return 1500;
   return interactive?4000:EVENT_IDLE_MS;
  }
+ static int retry(int failures,boolean lan){return lan&&failures>=0&&failures<5?250<<failures:backoff(failures);}
  static int backoff(int failures){
   return Math.min(12000,1000<<Math.min(4,Math.max(0,failures)));
  }

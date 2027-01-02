@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "__MSG_app_name__",
-  "version": "1.2.1",
+  "version": "1.4.0.9",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA5Xj3UhjEIn1FmFAHKaZaNjGXd/4l/J1DBLTA+eMu7T+bWaR9LLkqoXWQZ9wyFSF4bVz50we3S3aeaUTxQ9k3RI2X3a+23NhgqRjgdD/Okem1bkBkBDM/wCzkrFsRVxjFPHkEUdndHbqcS0OZaXjButD0NNZHoVSAWTt8p4k0JbBiCz+lDp0R+KJ1JQ/JTgUFZLlfH0Rg/jOICqmxRbrsbHoOoSTfOUvVKqsnaPsTOevmmH4jSE2ajb1RVYg2hMNwWcAgn3R0bEHSq00ecMUUVq5QQwIGu/eHkxQjqwjWeJI+3K4msEAMQcfQCRmexp4gP4RM7gZHOneSP2noZeQ78QIDAQAB",
   "description": "__MSG_app_description__",
   "permissions": [

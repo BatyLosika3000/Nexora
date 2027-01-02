@@ -5,6 +5,10 @@ package local.phonebridge;
 final class CameraFlight {
  static final int OPEN_MS=560,CLOSE_MS=410;
  float x,y,halfWidth,halfHeight,corner,ink,alpha;
+ // At rest and in flight the surface has one origin. Keep the seed inside
+ // its top edge, including offset cutouts and scaled down notifications.
+ static float originX(float x){return Math.max(19,Math.min(297,x));}
+ static float originY(float y,float r){return Math.max(Math.min(19,Math.max(3,r*.76f)),Math.min(36,y));}
  static float ease(float n){
   float t=Math.max(0,Math.min(1,n));
   return t*t*(3-2*t);

@@ -51,9 +51,15 @@ func (d *Dashboard) ToggleMaximise() {
 func (d *Dashboard) Maximised() bool { return d.ctx != nil && wr.WindowIsMaximised(d.ctx) }
 func (d *Dashboard) Hide() {
 	if d.ctx != nil {
-		ctx := d.ctx
-		d.closer.request(func() { _, _ = d.Request("dashboard_hidden", "", "") }, func() { wr.Quit(ctx) })
+		d.closeWindow(d.ctx)
 	}
+}
+
+func (d *Dashboard) closeWindow(ctx context.Context) {
+	d.closer.request(func() {
+		wr.WindowHide(ctx)
+		_, _ = d.Request("dashboard_hidden", "", "")
+	}, func() { wr.Quit(ctx) })
 }
 func runDashboard() {
 	d := &Dashboard{transport: dashboardTransport{replies: make(chan json.RawMessage, 8)}}
@@ -67,7 +73,7 @@ func runDashboard() {
 			if d.closer.quitting.Load() {
 				return false
 			}
-			d.Hide()
+			d.closeWindow(ctx)
 			return true
 		},
 		OnDomReady: func(ctx context.Context) {

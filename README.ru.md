@@ -6,18 +6,20 @@
 <p align="center">Бесплатно · Открытый исходный код · Локальное соединение</p>
 
 <p align="center">
-  <a href="https://github.com/BatyLosika3000/Nexora/releases/download/v1.3.0/Nexora-1.3.0-Windows.zip"><strong>↓ Скачать Windows</strong></a>
+  <a href="https://github.com/BatyLosika3000/Nexora/releases/download/v1.4.0/Nexora-1.4.0-Windows.zip"><strong>↓ Скачать Windows</strong></a>
   &nbsp;·&nbsp;
-  <a href="https://github.com/BatyLosika3000/Nexora/releases/download/v1.3.0/Nexora-1.3.0.apk"><strong>↓ Скачать Android</strong></a>
+  <a href="https://github.com/BatyLosika3000/Nexora/releases/download/v1.4.0/Nexora-1.4.0.apk"><strong>↓ Скачать Android</strong></a>
   &nbsp;·&nbsp;
-  <a href="https://github.com/BatyLosika3000/Nexora/releases/tag/v1.3.0">Описание релиза</a>
+  <a href="https://github.com/BatyLosika3000/Nexora/releases/tag/v1.4.0">Описание релиза</a>
   &nbsp;·&nbsp;
   <a href="README.md">English</a>
 </p>
 
-<p align="center"><strong>v1.3.0</strong> · Стабильная версия · Windows 11 x64 · Android 10+</p>
+<p align="center"><strong>v1.4.0</strong> · Стабильная версия · Windows 11 x64 · Android 10+</p>
 
-> **Обновление до 1.3.0** доступно в настройках с Windows 1.2.0-alpha9 и Android 1.2.0-alpha10. Проверьте обновления на обоих устройствах.
+**Новое** · Ускоренное восстановление связи при передаче файлов по LAN, трансляция экрана ПК с тачпадом и обмен изображениями через буфер обмена.
+
+> **Обновление до 1.4.0** доступно в настройках с Windows 1.2.0-alpha9 и Android 1.2.0-alpha10. Проверьте обновления на обоих устройствах.
 
 ### Статус телефона в верхнем доке
 

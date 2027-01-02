@@ -8,6 +8,7 @@ import (
 	"github.com/lxn/win"
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -87,12 +88,18 @@ func tabNative() {
 	if writeBrowser(conn, m) != nil {
 		return
 	}
+	if m.Kind == "remote-connect" {
+		conn.SetDeadline(time.Time{})
+		go func() { io.Copy(conn, os.Stdin); conn.Close() }()
+		io.Copy(os.Stdout, conn)
+		return
+	}
 	answer, err := readBrowser(conn)
 	if err == nil {
 		writeBrowser(os.Stdout, answer)
 	}
 }
-func listenTabs(owner *walk.MainWindow, z *dropZone, submit func(string, chan bool)) func() {
+func listenTabs(s *Server, owner *walk.MainWindow, z *dropZone, submit func(string, chan bool)) func() {
 	l, e := net.Listen("tcp4", "127.0.0.1:0")
 	if e != nil {
 		return func() {}
@@ -108,6 +115,9 @@ func listenTabs(owner *walk.MainWindow, z *dropZone, submit func(string, chan bo
 		c.SetDeadline(time.Now().Add(45 * time.Second))
 		m, e := readBrowser(c)
 		if e != nil || m.Key != cfg.Key {
+			return
+		}
+		if m.Kind == "remote-connect" {
 			return
 		}
 		if m.Kind == "health" {

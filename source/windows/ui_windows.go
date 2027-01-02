@@ -174,6 +174,8 @@ func runUI(s *Server, reset func(), bt windows.Handle) {
 	s.uploadAddresses = func() (string, string) { return addresses(), wifiRoutes() }
 	s.mu.Unlock()
 	var tray *walk.NotifyIcon
+	remoteAction := walk.NewAction()
+	defer s.stopRemote()
 	var notes, allNotes []Note
 	var pop *notificationPopup
 	var edge *edgeNotice
@@ -374,11 +376,11 @@ func runUI(s *Server, reset func(), bt windows.Handle) {
 			})
 		}()
 	}
-	sendText := func(v string) {
+	sendClipData := func(v string, photo []byte) {
 		if busy {
 			return
 		}
-		if !validClipboard(v) {
+		if photo == nil && !validClipboard(v) {
 			clipboardStatus.SetText(localText("Нужен обычный текст до 4096 байт"))
 			if zone != nil {
 				zone.complete(localText("Некорректный или слишком длинный текст"), true, false)
@@ -390,13 +392,18 @@ func runUI(s *Server, reset func(), bt windows.Handle) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancelBatch = cancel
 		stopButton.SetVisible(true)
-		clipboardStatus.SetText(localText("Передаю текст по Bluetooth…"))
-		video.SetText(localText("Передаю текст по Bluetooth…"))
+		clipboardStatus.SetText(localText("Передаю содержимое буфера…"))
+		video.SetText(localText("Передаю содержимое буфера…"))
 		if zone != nil {
 			zone.beginText()
 		}
 		go func() {
-			err := s.sendClipboard(ctx, v)
+			var err error
+			if photo != nil {
+				err = s.sendPhoto(ctx, photo)
+			} else {
+				err = s.sendClipboard(ctx, v)
+			}
 			syncUI(func() {
 				cancelled := ctx.Err() != nil && err != nil
 				cancel()
@@ -404,7 +411,7 @@ func runUI(s *Server, reset func(), bt windows.Handle) {
 				busy = false
 				sendClipboardButton.SetEnabled(true)
 				stopButton.SetVisible(false)
-				msg := localText("Текст передан телефону")
+				msg := localText("Буфер передан телефону")
 				if err != nil {
 					msg = err.Error()
 					if cancelled {
@@ -419,13 +426,22 @@ func runUI(s *Server, reset func(), bt windows.Handle) {
 			})
 		}()
 	}
+	sendText := func(v string) { sendClipData(v, nil) }
 	sendClip := func() {
 		if busy {
 			return
 		}
+		if data := readPhoto(uintptr(m.Handle())); data != nil {
+			if len(data) == 0 {
+				clipboardStatus.SetText("Ошибка чтения фото или больше 16 Мп")
+				return
+			}
+			sendClipData("", data)
+			return
+		}
 		v, e := walk.Clipboard().Text()
 		if e != nil || !validClipboard(v) {
-			clipboardStatus.SetText(localText("Выбери текст в Win+V (до 4096 байт)"))
+			clipboardStatus.SetText(localText("Скопируй текст или изображение (до 16 Мп)"))
 			return
 		}
 		sendText(v)
@@ -777,7 +793,7 @@ func runUI(s *Server, reset func(), bt windows.Handle) {
 					info(&toastMode, "Настраиваю верхнюю панель…"), action("Показать область передачи", "outlined", 235, showZone)),
 				card(section("Приложение"),
 					CheckBox{Alignment: AlignHNearVCenter, MinSize: Size{Width: 310, Height: 34}, AssignTo: &autostart, Text: localText("Автозапуск в трее"), Checked: startupChecked},
-					row(action(languageLabel(), "outlined", 165, func() { chooseLanguage(m) }), HSpacer{}, Label{Text: "1.3.0", TextColor: muted})), VSpacer{}),
+					row(action(languageLabel(), "outlined", 165, func() { chooseLanguage(m) }), HSpacer{}, Label{Text: "1.4.0", TextColor: muted})), VSpacer{}),
 		}},
 	}}).Create()
 	if e != nil {
@@ -884,7 +900,7 @@ func runUI(s *Server, reset func(), bt windows.Handle) {
 		video.SetText(e.Error())
 	} else {
 		defer zone.close()
-		defer listenTabs(m, zone, func(link string, done chan bool) { startBatch([]string{link}, false, done) })()
+		defer listenTabs(s, m, zone, func(link string, done chan bool) { startBatch([]string{link}, false, done) })()
 		zone.enabled = true
 	}
 	if zone != nil {
@@ -944,6 +960,9 @@ func runUI(s *Server, reset func(), bt windows.Handle) {
 		time.Sleep(500 * time.Millisecond)
 	}
 	defer tray.Dispose()
+	remoteCtx, remoteEnd := context.WithCancel(context.Background())
+	pcRemote := &remotePanel{s: s, m: m, tray: tray, action: remoteAction, syncUI: syncUI, ctx: remoteCtx, end: remoteEnd}
+	defer pcRemote.close()
 	tray.SetIcon(appIcon)
 	tray.SetToolTip("Nexora")
 	if err := tray.SetVisible(true); err != nil {
@@ -972,7 +991,7 @@ func runUI(s *Server, reset func(), bt windows.Handle) {
 	var editor panelEditSession
 	var recent []string
 	var receivingNow bool
-	var confirmedExit func()
+	var requestExit func(bool)
 	optout := filepath.Join(appDir(), "manual-updates")
 	updates := updateStatus{Auto: !fileExists(optout)}
 	updateBlocked := func() bool {
@@ -1004,6 +1023,13 @@ func runUI(s *Server, reset func(), bt windows.Handle) {
 			return map[string]any{"config": v, "image": dashboardPanelImage(v, mode)}
 		}
 		switch a[0] {
+		case "remote_prepare":
+			result, err := pcRemote.prepare(a[1])
+			fail(err)
+			r.Result = result
+		case "remote_toggle":
+			r.Result = pcRemote.request(a[1], a[2])
+
 		case "file":
 			if !busy && filepath.IsAbs(a[1]) {
 				if f, err := os.Stat(a[1]); err == nil && f.Mode().IsRegular() {
@@ -1098,7 +1124,7 @@ func runUI(s *Server, reset func(), bt windows.Handle) {
 				updates.check(syncUI)
 			}
 		case "update_install":
-			updates.install(a[1], syncUI, updateBlocked, confirmedExit)
+			updates.install(a[1], syncUI, updateBlocked, func() { requestExit(true) })
 		case "panel_visibility":
 			if editor.active {
 				previewPaused = a[1] == "hidden"
@@ -1232,10 +1258,13 @@ func runUI(s *Server, reset func(), bt windows.Handle) {
 			return r
 		case "notice_clear":
 			dashboardNotice = ""
-		case "exit_confirm":
-			if confirmedExit != nil {
-				confirmedExit()
+		case "exit_request", "exit_confirm":
+			if requestExit != nil {
+				requestExit(req.Action == "exit_confirm")
 			}
+			// No final state snapshot (it takes the server lock). If a transfer
+			// is active, the existing confirmation view arrives via navigation.
+			return r
 		}
 		var cards [][5]string
 		ids := map[string]bool{}
@@ -1255,7 +1284,7 @@ func runUI(s *Server, reset func(), bt windows.Handle) {
 		s.mu.Lock()
 		bound := s.identity.Install != ""
 		s.mu.Unlock()
-		r.State = map[string]any{"phone": s.phoneState(), "update": updates, "en": uiEnglish, "language": savedLanguage, "status": status.Text(), "online": statusDot.TextColor() == mdColor(mdSuccess), "cards": cards, "recent": recent, "link": phoneLink, "progress": video.Text(), "incoming": uploadStatus.Text(), "busy": busy, "receiving": receivingNow, "feedback": feedback.Text(), "clipboard": clipboardStatus.Text(), "ip": lanIPBox.Text(), "lan": s.lanActive(), "bound": bound, "hide": hide.Checked(), "direct": prewarmEnabled.Checked(), "indicator": indicatorEnabled.Checked(), "auto": autostart.Checked(), "notice": dashboardNotice, "navigation": host.navigation, "route": host.route}
+		r.State = map[string]any{"remoteEnabled": s.remote.Load() != nil || s.remoteRemembered() || s.remotePending(), "remoteTrusted": s.remoteRemembered(), "remoteShortcut": pcRemote.shortcut, "phone": s.phoneState(), "update": updates, "en": uiEnglish, "language": savedLanguage, "status": status.Text(), "online": statusDot.TextColor() == mdColor(mdSuccess), "cards": cards, "recent": recent, "link": phoneLink, "progress": video.Text(), "incoming": uploadStatus.Text(), "busy": busy, "receiving": receivingNow, "feedback": feedback.Text(), "clipboard": clipboardStatus.Text(), "ip": lanIPBox.Text(), "lan": s.lanActive(), "bound": bound, "hide": hide.Checked(), "direct": prewarmEnabled.Checked(), "indicator": indicatorEnabled.Checked(), "auto": autostart.Checked(), "notice": dashboardNotice, "navigation": host.navigation, "route": host.route}
 		return r
 	}
 	showDashboard := func(route string) {
@@ -1360,6 +1389,16 @@ func runUI(s *Server, reset func(), bt windows.Handle) {
 	openNotes.SetText(localText("Уведомления"))
 	openNotes.Triggered().Attach(func() { showDashboard("home") })
 	tray.ContextMenu().Actions().Add(openNotes)
+	pcRemote.render()
+	go pcRemote.watch()
+	remoteAction.Triggered().Attach(func() {
+		if s.remote.Load() != nil || s.remoteRemembered() || s.remotePending() {
+			pcRemote.request("off", "")
+		} else {
+			showDashboard("home")
+		}
+	})
+	tray.ContextMenu().Actions().Add(remoteAction)
 	if edge != nil {
 		showPlayer := walk.NewAction()
 		showPlayer.SetText(localText("Показать плеер"))
@@ -1394,7 +1433,7 @@ func runUI(s *Server, reset func(), bt windows.Handle) {
 	clipAction.SetText(localText("Отправить буфер на телефон"))
 	clipAction.Triggered().Attach(sendClip)
 	tray.ContextMenu().Actions().Add(clipAction)
-	requestExit := func(confirmed bool) {
+	requestExit = func(confirmed bool) {
 		if shuttingDown.Load() {
 			return
 		}
@@ -1410,6 +1449,9 @@ func runUI(s *Server, reset func(), bt windows.Handle) {
 		if !shuttingDown.CompareAndSwap(false, true) {
 			return
 		}
+		// Stop active commands/connections immediately; ordinary window
+		// dismissal does not enter this block and keeps synchronization alive.
+		s.stopRemote()
 		if cancelBatch != nil {
 			cancelBatch()
 		}
@@ -1440,7 +1482,6 @@ func runUI(s *Server, reset func(), bt windows.Handle) {
 	}
 	exit := walk.NewAction()
 	exit.SetText(localText("Выйти"))
-	confirmedExit = func() { requestExit(true) }
 	go cleanStaging()
 	var checkLater func()
 	checkLater = func() {
@@ -1479,6 +1520,24 @@ func runUI(s *Server, reset func(), bt windows.Handle) {
 	m.Closing().Attach(func(prevent *bool, reason walk.CloseReason) { *prevent = true; requestExit(false) })
 
 	s.mu.Lock()
+	s.photoReceived = func(path, install string) {
+		go func() {
+			raw := decodePhoto(path)
+			syncUI(func() {
+				s.mu.Lock()
+				valid := install != "" && s.identity.Install == install
+				s.mu.Unlock()
+				if !valid {
+					return
+				}
+				if len(raw) > 0 && clipBitmap(uintptr(m.Handle()), raw, 1) == 1 {
+					clipboardStatus.SetText("Фото скопировано · Ctrl+V")
+				} else {
+					clipboardStatus.SetText("Фото сохранено без копирования в буфер")
+				}
+			})
+		}()
+	}
 	s.clipboard = func(v string) {
 		syncUI(func() {
 			if e := walk.Clipboard().SetText(v); e != nil {

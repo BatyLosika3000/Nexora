@@ -102,9 +102,11 @@ final class Upload {
   return "";
  }
  static void send(Activity a,ArrayList<Uri> uris){
+  send(a,uris,false);}
+ static void send(Activity a,ArrayList<Uri> uris,boolean photo){
   String pair=PairStore.get();
-  if(!DropInbox.paired(a,pair)||Hotspot.instance==null){android.widget.Toast.makeText(a,Lang.t("Подключи Nexora к ПК"),1).show();a.finish();return;}
-  if(uris.isEmpty()||!busy.compareAndSet(false,true)){android.widget.Toast.makeText(a,Lang.t("Уже идёт передача или нет файлов"),1).show();a.finish();return;}
+  if(!DropInbox.paired(a,pair)||Hotspot.instance==null){android.widget.Toast.makeText(a,Lang.t("Подключи Nexora к ПК"),1).show();if(!photo)a.finish();return;}
+  if(uris.isEmpty()||!busy.compareAndSet(false,true)){android.widget.Toast.makeText(a,Lang.t("Уже идёт передача или нет файлов"),1).show();if(!photo)a.finish();return;}
   cancelled=false;batchId=uris.size()>1?UUID.randomUUID().toString().replace("-",""):"";status=Lang.t("Подготовка");lastUI=0;
   UploadSheet dialog=new UploadSheet(a,uris,false,()->{},Upload::cancel);
   dialog.show();
@@ -133,7 +135,7 @@ final class Upload {
        try{
         Hotspot h=Hotspot.instance;if(h==null)throw new IOException(Lang.t("Нет связи"));
         currentId=id;offer=null;h.signal();
-        JSONObject details=new JSONObject().put("ID",id).put("Name",fileName)
+        JSONObject details=new JSONObject().put("ID",id).put("Name",fileName).put("ClipPhoto",photo)
          .put("BatchID",batchId).put("Size",size).put("SHA256",file.sha256).put("Session",h.session);
         WifiPresence.write(c,details);
         JSONObject req=new JSONObject().put("Upload",details);
@@ -173,7 +175,7 @@ final class Upload {
     offer=null;currentId="";active=null;batchId="";status="";busy.set(false);Hotspot end=Hotspot.instance;if(end!=null)end.signal();
     final String message=error.isEmpty()?Lang.t("Получено компьютером · ")+sent+Lang.t(" файл(ов)"):error+(sent>0?Lang.t(" · получено ")+sent:"");
     final boolean success=error.isEmpty();
-    main.post(()->{if(dialog.isShowing()&&!a.isFinishing())dialog.result(success,message);else if(!a.isFinishing())a.finish();});
+    main.post(()->{if(dialog.isShowing()&&!a.isFinishing())dialog.result(success,message);else if(!photo&&!a.isFinishing())a.finish();});
    }
   });
  }

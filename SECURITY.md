@@ -1,7 +1,7 @@
 # Security
 
 ## Supported version
-This package targets Windows 1.3.0 and Android 1.3.0. Physical validation is outstanding. Report suspected vulnerabilities privately to the maintainer using GitHub private vulnerability reporting once the repository owner enables it. Do not post pairing QR codes, pairing secrets, signing material, private notification content or full diagnostic logs publicly.
+This package targets Windows 1.4.0 and Android 1.4.0. Physical validation is outstanding. Report suspected vulnerabilities privately to the maintainer using GitHub private vulnerability reporting once the repository owner enables it. Do not post pairing QR codes, pairing secrets, signing material, private notification content or full diagnostic logs publicly.
 
 ## Design
 - Local authenticated control messages use AES-GCM with fresh challenges and nonces; pairing keys are stored using Android Keystore and Windows DPAPI.
@@ -20,3 +20,14 @@ The updater trusts release publishers of BatyLosika3000/Nexora. It checks the re
 ## LAN hints
 
 A paired Android endpoint can supply 16 random bytes through the encrypted control link. Windows sends those bytes once via UDP to the address of the authenticated TCP peer. Android checks the peer, current token and expiration and consumes the hint before polling. The datagram cannot carry a command or initiate a file write. A test datagram must arrive before longer polling intervals are negotiated. The existing authenticated channel still handles all actions.
+
+
+## PC screen and clipboard images
+
+Screen access requires separate PC consent for the paired phone. Previous
+Remote Apps grants do not carry over. The primary display may show private
+content, including notifications. Window masking is best effort. Never type
+secrets. Locking Windows interrupts sharing. Revoke on the PC or in the tray.
+The phone requests frames in the foreground over the authenticated local link.
+Clipboard images are sent on demand and saved as ordinary received files.
+They can remain in system clipboard history, downloads and backups after unpairing.

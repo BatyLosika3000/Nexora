@@ -6,18 +6,20 @@
 <p align="center">Free and open source · Local connection · No subscriptions</p>
 
 <p align="center">
-  <a href="https://github.com/BatyLosika3000/Nexora/releases/download/v1.3.0/Nexora-1.3.0-Windows.zip"><strong>↓ Download Windows</strong></a>
+  <a href="https://github.com/BatyLosika3000/Nexora/releases/download/v1.4.0/Nexora-1.4.0-Windows.zip"><strong>↓ Download Windows</strong></a>
   &nbsp;·&nbsp;
-  <a href="https://github.com/BatyLosika3000/Nexora/releases/download/v1.3.0/Nexora-1.3.0.apk"><strong>↓ Download Android</strong></a>
+  <a href="https://github.com/BatyLosika3000/Nexora/releases/download/v1.4.0/Nexora-1.4.0.apk"><strong>↓ Download Android</strong></a>
   &nbsp;·&nbsp;
-  <a href="https://github.com/BatyLosika3000/Nexora/releases/tag/v1.3.0">Release notes</a>
+  <a href="https://github.com/BatyLosika3000/Nexora/releases/tag/v1.4.0">Release notes</a>
   &nbsp;·&nbsp;
   <a href="README.ru.md">Русский</a>
 </p>
 
-<p align="center"><strong>v1.3.0</strong> · Stable release · Windows 11 x64 · Android 10+</p>
+<p align="center"><strong>v1.4.0</strong> · Stable release · Windows 11 x64 · Android 10+</p>
 
-> **Upgrade to 1.3.0** from Windows 1.2.0-alpha9 or Android 1.2.0-alpha10 and later through Settings → Updates on each device.
+**New** · Faster LAN recovery during file transfers, PC screen sharing with touchpad controls, and clipboard image transfer.
+
+> **Upgrade to 1.4.0** from Windows 1.2.0-alpha9 or Android 1.2.0-alpha10 and later through Settings → Updates on each device.
 
 ### Phone status in the top dock
 

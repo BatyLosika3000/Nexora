@@ -25,3 +25,14 @@ An optional local wake signal contains a one-use random value. It is sent only t
 When automatic connection is active, Nexora shares battery percentage, power connection, lock status, display state and notification listener availability with the paired PC. The Windows dashboard shows the latest report. In Bluetooth mode a rotating BLE advertisement can be detected by nearby receivers. The PC uses the signal strength to estimate proximity. You can turn off Wi-Fi Direct preparation in Settings. Notification icons are cached in memory. LAN-only mode does not start the BLE or Direct transports.
 
 The optional phone indicators use the existing authenticated channel. The dock configuration contains layout and colour preferences. It does not store phone status history.
+
+
+## PC screen and clipboard images
+
+Screen access requires separate PC consent for the paired phone. Previous
+Remote Apps grants do not carry over. The primary display may show private
+content, including notifications. Window masking is best effort. Never type
+secrets. Locking Windows interrupts sharing. Revoke on the PC or in the tray.
+The phone requests frames in the foreground over the authenticated local link.
+Clipboard images are sent on demand and saved as ordinary received files.
+They can remain in system clipboard history, downloads and backups after unpairing.

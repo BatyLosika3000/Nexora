@@ -24,12 +24,16 @@ var lanEnableBroadcast func(*net.UDPConn) error
 // advertised status lease expires. Only an authenticated Radio frame
 // extends this deadline, never a partial read or unauthenticated bytes.
 const lanIdleTimeout = 120 * time.Second
-const lanInitialTimeout = 30 * time.Second
+
+// Android signals its worker upon accepting an authenticated LAN socket.
+// A socket with no first Radio cannot hold up the only reconnect worker.
+const lanInitialTimeout = 6 * time.Second
 
 type lanChannel struct {
 	net.Conn
-	auth atomic.Bool
-	idle time.Duration // zero uses the production timeout
+	auth      atomic.Bool
+	expedited bool          // protected by Server.mu
+	idle      time.Duration // zero uses the production timeout
 }
 
 func (c *lanChannel) markAuthenticated() {
@@ -163,7 +167,7 @@ func reverseLANAuth(c net.Conn, key []byte) bool {
 	if len(key) != 32 {
 		return false
 	}
-	c.SetDeadline(time.Now().Add(5 * time.Second))
+	c.SetDeadline(time.Now().Add(2 * time.Second))
 	var phone, pc, reply [32]byte
 	if _, e := io.ReadFull(c, phone[:]); e != nil {
 		return false
@@ -209,8 +213,15 @@ func (s *Server) runLAN(ctx context.Context) {
 		hint := s.lanHint
 		changed := s.lanChanged
 		demand := s.lanDemand
+		fast := s.lanWaiters > 0
 		s.lanMu.Unlock()
-		candidates := []string{last, hint}
+		// Overlap authenticated discovery with a possibly stale cached IP.
+		search, stopSearch := context.WithCancel(ctx)
+		var found chan string
+		if fast {
+			found = make(chan string, 1)
+			go func() { found <- findLANPhone(search, key) }()
+		}
 		used := map[string]bool{}
 		dial := func(host string) bool {
 			if host == "" || used[host] || lanOnLink == nil || ctx.Err() != nil {
@@ -222,7 +233,11 @@ func (s *Server) runLAN(ctx context.Context) {
 			if ip.To4() == nil || !ip.IsPrivate() || source.To4() == nil {
 				return false
 			}
-			d := net.Dialer{Timeout: 1200 * time.Millisecond, LocalAddr: &net.TCPAddr{IP: source}}
+			timeout := 1200 * time.Millisecond
+			if fast {
+				timeout = 600 * time.Millisecond
+			}
+			d := net.Dialer{Timeout: timeout, LocalAddr: &net.TCPAddr{IP: source}}
 			c, e := d.DialContext(ctx, "tcp4", net.JoinHostPort(host, lanPort))
 			if e != nil {
 				return false
@@ -241,6 +256,11 @@ func (s *Server) runLAN(ctx context.Context) {
 				s.lanMu.Unlock()
 				return false
 			}
+			if s.lanWaiters > 0 {
+				link.expedited = true
+				c.SetReadDeadline(time.Now().Add(2400 * time.Millisecond))
+			}
+			stopSearch()
 			s.lanLink = link
 			s.lanMu.Unlock()
 			s.session(link)
@@ -252,18 +272,21 @@ func (s *Server) runLAN(ctx context.Context) {
 			s.lanMu.Unlock()
 			return true
 		}
-		connected := false
-		for _, host := range candidates {
-			if dial(host) {
-				connected = true
-				break
-			}
-		}
-		if !connected && ctx.Err() == nil {
-			if host := findLANPhone(ctx, key); host != "" {
+		connected := dial(last)
+		if !connected && fast {
+			select {
+			case host := <-found:
 				connected = dial(host)
+			case <-ctx.Done():
 			}
 		}
+		if !connected {
+			connected = dial(hint)
+		}
+		if !connected && !fast && ctx.Err() == nil {
+			connected = dial(findLANPhone(search, key))
+		}
+		stopSearch()
 		if connected {
 			failures = 0
 		} else if failures < 5 {

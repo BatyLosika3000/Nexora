@@ -9,13 +9,14 @@ import (
 )
 
 type browserMessage struct {
-	Kind   string `json:"kind"`
-	URL    string `json:"url,omitempty"`
-	Time   int64  `json:"time,omitempty"`
-	Ticket string `json:"ticket,omitempty"`
-	Key    string `json:"key,omitempty"`
-	OK     bool   `json:"ok,omitempty"`
-	Reason string `json:"reason,omitempty"`
+	Payload *json.RawMessage `json:"payload,omitempty"`
+	Kind    string           `json:"kind"`
+	URL     string           `json:"url,omitempty"`
+	Time    int64            `json:"time,omitempty"`
+	Ticket  string           `json:"ticket,omitempty"`
+	Key     string           `json:"key,omitempty"`
+	OK      bool             `json:"ok,omitempty"`
+	Reason  string           `json:"reason,omitempty"`
 }
 
 func readBrowser(r io.Reader) (browserMessage, error) {

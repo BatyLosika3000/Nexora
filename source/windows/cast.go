@@ -52,6 +52,20 @@ func makeTransferTLS() (*tls.Config, string, error) {
 	cfg := &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}, SessionTicketsDisabled: true}
 	return cfg, fmt.Sprintf("%s|%x|%s", secret(24), pin, secret(32)), nil
 }
+
+// File transfers need only one port. The video transport separately opens two.
+func makeFileListener(out **tls.Config) (net.Listener, string, error) {
+	cfg, invite, err := makeTransferTLS()
+	if err != nil {
+		return nil, "", err
+	}
+	l, err := net.Listen("tcp4", "0.0.0.0:0")
+	if err != nil {
+		return nil, "", err
+	}
+	*out = cfg
+	return tls.NewListener(l, cfg), invite, nil
+}
 func makeListeners(out **tls.Config) (net.Listener, net.Listener, string, error) {
 	cfg, invite, err := makeTransferTLS()
 	if err != nil {

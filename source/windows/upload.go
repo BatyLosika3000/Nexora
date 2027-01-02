@@ -18,6 +18,7 @@ import (
 )
 
 type uploadRequest struct {
+	ClipPhoto                          bool
 	ID, Name, SHA256, Session, BatchID string
 	Size                               int64
 	WiFiIPv4Known                      bool
@@ -28,6 +29,7 @@ type uploadChunk struct {
 	Offset   int64
 }
 type uploadJob struct {
+	photo                   bool
 	id, name, digest, batch string
 	size, written           int64
 	drop                    *dropJob
@@ -139,7 +141,7 @@ func (s *Server) beginUploadLocked(r uploadRequest) map[string]string {
 	if e != nil {
 		return fail("storage")
 	}
-	u := &uploadJob{id: r.ID, name: uploadName(r.Name), digest: r.SHA256, batch: r.BatchID, size: r.Size, file: f, temp: f.Name(), hash: sha256.New(), last: time.Now(), started: time.Now()}
+	u := &uploadJob{photo: r.ClipPhoto, id: r.ID, name: uploadName(r.Name), digest: r.SHA256, batch: r.BatchID, size: r.Size, file: f, temp: f.Name(), hash: sha256.New(), last: time.Now(), started: time.Now()}
 	ctx, cancel := context.WithCancel(context.Background())
 	u.cancel = cancel
 	if r.WiFiIPv4Known {
@@ -168,10 +170,9 @@ func (s *Server) beginUploadLocked(r uploadRequest) map[string]string {
 			u.tlsConfig, invite, e = makeTransferTLS()
 			offer.ReverseOnly = true
 		} else {
-			var listener, unused net.Listener
-			listener, unused, invite, e = makeListeners(&u.tlsConfig)
+			var listener net.Listener
+			listener, invite, e = makeFileListener(&u.tlsConfig)
 			if e == nil {
-				unused.Close()
 				u.listener = listener
 				offer.Port = listener.Addr().(*net.TCPAddr).Port
 			}
@@ -307,6 +308,9 @@ func (s *Server) uploadDoneLocked(u *uploadJob, digest string) string {
 		return "storage"
 	}
 	s.abortUploadLocked(u, "ok")
+	if u.photo && s.photoReceived != nil {
+		s.photoReceived(path, s.identity.Install)
+	}
 	if s.uploadNotice != nil {
 		s.uploadNotice(filepath.Base(path), path, u.batch)
 	}

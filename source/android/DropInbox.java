@@ -156,6 +156,7 @@ final class DropInbox {
       String channel=o.optBoolean("Bluetooth")?"bluetooth":"wifi";
       CameraDrop.start(c,id,channel);
       Uri uri=receiveFile(c,pair,o,session,wake);
+      if(o.optBoolean("ClipPhoto")&&mime(name).equals("image/png"))ClipboardBridge.acceptImage(c,pair,id,uri);
       entry.put("URI",uri.toString()).put("Name",name).put("Mime",mime(name)).put("Channel",channel);
      }else throw new IllegalArgumentException();
      if(!paired(c,pair))return;

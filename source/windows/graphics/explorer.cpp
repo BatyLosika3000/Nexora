@@ -8,7 +8,7 @@
 using Microsoft::WRL::ComPtr;
 
 // Read only the active Explorer tab. No enumeration of files, history or titles.
-static bool viewing(HWND foreground,PCWSTR downloads,PCWSTR inbox) {
+static bool viewing(HWND foreground,PCWSTR downloads,PCWSTR inbox, PWSTR output=nullptr, size_t capacity=0) {
  ComPtr<IShellWindows> windows;
  if(FAILED(CoCreateInstance(CLSID_ShellWindows,nullptr,CLSCTX_ALL,IID_PPV_ARGS(&windows))))return false;
  long count=0;
@@ -35,7 +35,8 @@ static bool viewing(HWND foreground,PCWSTR downloads,PCWSTR inbox) {
   PWSTR path=nullptr;
   HRESULT hr=SHGetNameFromIDList(pidl,SIGDN_FILESYSPATH,&path);
   CoTaskMemFree(pidl);
-  bool found=SUCCEEDED(hr)&&path&&(!_wcsicmp(path,downloads)||!_wcsicmp(path,inbox));
+  bool found=SUCCEEDED(hr)&&path&&((output&&wcslen(path)<capacity)||(!output&&(!_wcsicmp(path,downloads)||!_wcsicmp(path,inbox))));
+  if(found&&output)wcscpy_s(output,capacity,path);
   CoTaskMemFree(path);
   if(found&&GetForegroundWindow()==foreground&&IsWindowVisible(viewWindow))return true;
  }
@@ -50,4 +51,13 @@ extern "C" __declspec(dllexport) BOOL NX_ViewingDownloads(PCWSTR downloads,PCWST
  bool result=viewing(active,downloads,inbox);
  if(SUCCEEDED(hr))CoUninitialize();
  return result;
+}
+
+// Resolve the visible tab for a locally enumerated Explorer window only.
+extern "C" __declspec(dllexport) BOOL NX_RemoteFolder(HWND h,PWSTR out,UINT size){
+ if(GetForegroundWindow()!=h||!out||size<2)return FALSE;
+ HRESULT hr=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
+ if(FAILED(hr))return FALSE;
+ bool ok=viewing(h,nullptr,nullptr,out,size);
+ CoUninitialize();return ok;
 }

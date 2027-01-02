@@ -6,7 +6,7 @@ root=Path(__file__).resolve().parent.parent/'frontend'
 image='data:image/png;base64,'+base64.b64encode(Path(os.environ['NEXORA_PREVIEW_FIXTURE']).read_bytes()).decode()
 mock=r"""
 window.actions=[]
-window.testState={phone:{ble:true,percent:82,locked:true,charging:true,eco:true},update:{phase:'current',auto:true},en:false,language:'ru',status:'Тестовый телефон · На связи',online:true,progress:'Ожидаю передачу',incoming:'Загрузки / PhoneBridge',indicator:true,lan:false,hide:false,auto:true,direct:true,bound:true,ip:'',navigation:1,route:'home',cards:Array.from({length:24},(_,i)=>['Nexora','Уведомление '+i,'Тестовое сообщение','12:00','']),recent:Array.from({length:35},(_,i)=>'12:00   File '+i+'.zip')};
+window.testState={bound:true,remoteEnabled:false,remoteTrusted:false,remoteShortcut:true,phone:{ble:true,percent:82,locked:true,charging:true,eco:true},update:{phase:'current',auto:true},en:false,language:'ru',status:'Тестовый телефон · На связи',online:true,progress:'Ожидаю передачу',incoming:'Загрузки / PhoneBridge',indicator:true,lan:false,hide:false,auto:true,direct:true,bound:true,ip:'',navigation:1,route:'home',cards:Array.from({length:24},(_,i)=>['Nexora','Уведомление '+i,'Тестовое сообщение','12:00','']),recent:Array.from({length:35},(_,i)=>'12:00   File '+i+'.zip')};
 window.saved={glass:64,shine:48,rim:38,tint:42,light:27,shadow:45,softness:18,lift:6,glow:12,glowColor:0x75d5ff,shadowColor:0,markCustom:false,theme:'Orbit',scale:100,opacity:94,position:50,offset:8,floating:true,corners:100,speed:150,primaryMonitor:false,background:0x090b10,accent:0x66d4ff,text:0xf8fbff}
 window.draft={...window.saved}
 let seq=0
@@ -14,6 +14,8 @@ window.go={main:{Dashboard:{
  Request:async(a='',v='',id='')=>{
   actions.push([a,v,id])
   let result,error
+  if(a==='remote_prepare')result={nonce:'test-only',phone:'M2101K7BNY',mode:v}
+  if(a==='remote_toggle' && (v==='off'||(v!=='cancel'&&id==='test-only'))){testState.remoteEnabled=v!=='off';testState.remoteTrusted=v==='always'}
   if(a==='update_check')testState.update={phase:'available',version:'1.2.1',auto:true}
   if(a==='update_install')testState.update.phase='loading'
   if(a==='panel_live')draft=JSON.parse(v)
@@ -52,8 +54,11 @@ with sync_playwright() as pw:
  def assert_scrollable():
   assert p.evaluate('document.documentElement.scrollHeight===innerHeight && document.documentElement.scrollWidth===innerWidth')
   el=p.locator('.scroll-area')
-  el.hover();p.mouse.wheel(0,600)
-  p.wait_for_timeout(260)
+  # Wheel events and composited scrolling complete asynchronously.
+  # Wait for the same real wheel gesture to move the viewport.
+  el.hover()
+  p.mouse.wheel(0,600)
+  p.wait_for_function("() => document.querySelector('.scroll-area').scrollTop > 0", timeout=2500)
   assert el.evaluate('(e)=>e.scrollTop')>0,(p.locator('h1').inner_text(),el.evaluate('(e)=>[e.scrollHeight,e.clientHeight,e.scrollTop]'))
   assert p.locator('main header').bounding_box()['y']<=1
   assert p.locator('aside').bounding_box()['y']<=1
@@ -65,6 +70,24 @@ with sync_playwright() as pw:
  def button(text):return p.get_by_role('button',name=text,exact=True)
  assert not p.get_by_text('В трей',exact=True).count()
  assert p.locator('header').evaluate("e=>getComputedStyle(e).getPropertyValue('--wails-draggable').trim()")=='drag'
+ button('На 15 минут').click()
+ assert p.get_by_role('dialog').is_visible()
+ assert not p.evaluate('testState.remoteEnabled')
+ p.keyboard.press('Escape')
+ p.wait_for_function("()=>actions.some(a=>a[1]==='cancel')")
+ assert not p.evaluate('testState.remoteEnabled')
+ button('На 15 минут').click()
+ button('Разрешить на 15 минут').click()
+ button('Отозвать доступ').click()
+ button('Всегда разрешать этому телефону').click()
+ assert p.get_by_role('dialog').is_visible()
+ assert p.get_by_text('M2101K7BNY',exact=True).count()==1
+ if os.environ.get('NEXORA_DIALOG'):p.screenshot(path=os.environ['NEXORA_DIALOG'])
+ button('Разрешить постоянно').click()
+ p.wait_for_function("()=>testState.remoteTrusted")
+ assert p.get_by_text('Этому телефону разрешён постоянный доступ',exact=False).count()==1
+ button('Отозвать доступ').click()
+ assert p.evaluate("!testState.remoteEnabled && !testState.remoteTrusted && actions.filter(a=>a[0]==='remote_toggle').map(a=>a[1]).join(',')==='cancel,on,off,always,off'")
  button('Свернуть окно').click();button('Развернуть').click();button('Восстановить').click()
  p.locator('h1').dblclick();p.wait_for_timeout(200)
  assert p.evaluate("window.maxed && actions.some(a=>a[0]==='min')")
@@ -151,6 +174,13 @@ with sync_playwright() as pw:
    p.wait_for_timeout(700)
    tr=lambda ru,enText:enText if en else ru
    nav(0);assert_scrollable();assert_fits()
+   button(tr('Всегда разрешать этому телефону','Always allow this phone')).click()
+   assert_fits()
+   button(tr('Разрешить постоянно','Always allow')).click()
+   p.wait_for_function("()=>testState.remoteTrusted")
+   assert_fits()
+   button(tr('Отозвать доступ','Revoke access')).click()
+   p.wait_for_function("()=>!testState.remoteTrusted")
    assert p.locator('.window-close').is_visible()
 
    nav(1);assert p.locator('.scroll-area').evaluate('(e)=>e.scrollTop')==0;assert_scrollable();assert_fits()

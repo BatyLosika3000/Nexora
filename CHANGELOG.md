@@ -1,4 +1,75 @@
+## Nexora 1.4.0
+
+- Переподключение по локальной сети ускорено. Пока файл ждёт отправки, Windows повторяет запрос связи и ищет телефон одновременно с проверкой последнего адреса. Android быстрее повторяет попытки после сбоя.
+- Экран ПК на телефоне с масштабированием и тачпадом. Для выделения коснитесь дважды и ведите палец, удерживая второе касание.
+- Обмен фотографиями через буфер обмена.
+
+Обновите обе части. На Windows распакуйте ZIP и оставьте EXE рядом с Nexora.Radio.dll. На Android установите APK поверх текущего приложения. При трансляции могут быть видны уведомления и окно Nexora. Перед показом закройте личные данные.
+
+Реальное время восстановления зависит от Wi-Fi и ограничений фоновой работы Android. На физической паре устройств эта сборка ещё не проверена.
+
+## English
+
+Faster LAN recovery while waiting to send files, PC screen sharing with zoom and touchpad gestures, and clipboard image sharing. Update both devices. Keep the Windows executable and Nexora.Radio.dll together. Install the Android APK over the previous version. Notifications can be visible during screen sharing. Physical device validation is pending.
+
+# Nexora 1.4.0-alpha8
+
+- A second tap followed by movement starts a single drag without a preceding click.
+- Use the selection shortcut to start a drag with one finger.
+- Show the Nexora dashboard and notification surfaces in screen capture. Remote input into Nexora stays restricted.
+- Retry transient capture failures without sending incomplete frames.
+- Update both clients. Android versionCode 91. Hardware testing is pending.
+# Nexora 1.4.0-alpha7
+
+- Double-tap and hold the second contact to select text and drag with the left button.
+- Release on lift, cancellation, input disconnect or watchdog timeout.
+- Update changed screen regions, with full frames on resize and recovery.
+- New touchpad feedback, shortcut menu and zoom indicator.
+- Install Windows and Android together. Android versionCode 90.
+# Nexora 1.4.0-alpha5
+
+- Split pointer and screen traffic over two encrypted connections.
+- Render the cursor locally. Merge pending pointer motion and anchor scrolling.
+- Added a touchpad, zoom controls, full screen and three capture resolutions.
+- Request capture exclusion for the private Windows notification surface.
+- Install both parts. Android versionCode 88. Device validation is pending.
+# Nexora 1.4.0-alpha4
+
+- Replaced the Remote Apps mobile dashboard with interactive primary monitor sharing.
+- Added manual clipboard image transfer in both directions. Received copies stay on disk.
+- New PC consent is required. Previously paired devices can keep their pairing.
+- Android versionCode 87. Install both builds together. Hardware testing is pending.
+# 1.4.0-alpha3 (manual test)
+
+- Reconnect idle LAN sessions on demand and replace stalled Android sockets.
+  Log digest, recovery, route selection and TLS preparation separately.
+- Keep Android receive banners at fixed window bounds during both animations.
+- Show a paired-device, single-use permission prompt inside the PC dashboard.
+- Traverse embedded document controls, check renderer ownership, add text input,
+  find items across pages and select visible controls from a window image.
+- Add an argument-free, signed Google Chrome entry for standing access.
+- Android versionCode 86. Original signing certificate verified against alpha2.
+
+# 1.4.0-alpha2 (manual test)
+
+- Unblock dashboard close and add explicit full-exit action.
+- Request high-density icons and avoid stretching small source art.
+- Expand safe UIA traversal, display paged controls and partial-tree status.
+- Replace PrintWindow with selected-window Windows Graphics Capture; report
+  actionable failures and release the capture pool.
+- Optional persistent opt-in for the authenticated paired phone, ordinary
+  operations without repeated PC dialogs, revocable by owner; secure desktop
+  and protected windows remain unsupported.
+- Android versionCode 85; original signing certificate required.
+
 # Changelog
+
+## 1.4.0-alpha1
+
+- Add per-session Remote Apps access, revocation from the PC, incremental views and lightweight media commands.
+- Add native Windows UI Automation, Explorer, media and Chrome/Edge adapters, plus optional per-window viewing.
+- Add the Android Remote Apps screen, signed as local.phonebridge with versionCode 84.
+- Distribute test builds separately from the stable GitHub channel.
 
 ## 1.3.0
 

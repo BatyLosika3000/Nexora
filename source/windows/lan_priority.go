@@ -36,10 +36,18 @@ func preferLAN(b Beacon, ips string, source func(string) string) bool {
 
 // A sleeping peer may have changed Wi-Fi since the last heartbeat. Request
 // a fresh, authenticated status before picking the small-file transport.
-func (s *Server) refreshFileRadio(ctx context.Context) {
+func (s *Server) refreshFileRadio(ctx context.Context, ips string) {
 	s.mu.Lock()
-	last := s.radio.last
-	need := !s.radio.info.LAN && s.radio.info.PersistentRadio && s.radio.fresh(time.Now()) && time.Since(last) > 2*time.Second
+	last, b := s.radio.last, s.radio.info
+	need := !b.LAN && b.PersistentRadio && s.radio.fresh(time.Now()) && time.Since(last) > 2*time.Second
+	s.mu.Unlock()
+	// A known on-link route can be offered immediately. The offer itself wakes
+	// the phone. The current heartbeat and pinned TLS still validate the route.
+	if !need || preferLAN(b, ips, physicalWiFiSource) {
+		return
+	}
+	s.mu.Lock()
+	need = s.radio.last.Equal(last) && s.wakeReady && b.WakeLinked
 	if need {
 		s.ring()
 	}
@@ -47,7 +55,7 @@ func (s *Server) refreshFileRadio(ctx context.Context) {
 	if !need {
 		return
 	}
-	timer := time.NewTimer(4500 * time.Millisecond)
+	timer := time.NewTimer(1200 * time.Millisecond)
 	defer timer.Stop()
 	tick := time.NewTicker(100 * time.Millisecond)
 	defer tick.Stop()

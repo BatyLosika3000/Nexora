@@ -1,16 +1,13 @@
-## Nexora 1.3.0
+## Nexora 1.4.0
 
-- **Верхний док Windows.** В разделе «Верхний док» → «Внешний вид» → «Телефон» выберите показатели заряда, питания, соединения, блокировки, экрана и службы уведомлений. Можно настроить порядок, интервалы, цвет и порог низкого заряда. По умолчанию показатели скрыты.
-- **Чёткие проценты и значки.** Док и предпросмотр рисуют цифры из контуров шрифта в размере экрана. У значков сглажены края.
-- **Связь.** В режиме Bluetooth + Wi-Fi поддерживается фоновый обмен через BLE и предварительная подготовка Wi-Fi Direct при сближении устройств. В режиме локальной сети при отправке файла, текста или ссылки ПК ждёт восстановления связи до 25 секунд.
-- **Android.** При сохранённом доступе к уведомлениям Nexora запрашивает повторное подключение службы после обновления. Если Android его задерживает, в приложении доступна кнопка «Переподключить службу».
+- Переподключение по локальной сети ускорено. Пока файл ждёт отправки, Windows повторяет запрос связи и ищет телефон одновременно с проверкой последнего адреса. Android быстрее повторяет попытки после сбоя.
+- Экран ПК на телефоне с масштабированием и тачпадом. Для выделения коснитесь дважды и ведите палец, удерживая второе касание.
+- Обмен фотографиями через буфер обмена.
 
-Откройте «Настройки» → «Обновления» на обоих устройствах. Прямое обновление доступно с 1.2.0-alpha9 на Windows и с 1.2.0-alpha10 на Android. Для установки вручную распакуйте ZIP, оставьте DLL рядом с EXE и установите APK из этого релиза поверх прежней версии.
+Обновите обе части. На Windows распакуйте ZIP и оставьте EXE рядом с Nexora.Radio.dll. На Android установите APK поверх текущего приложения. При трансляции могут быть видны уведомления и окно Nexora. Перед показом закройте личные данные.
 
-## Windows and Android
+Реальное время восстановления зависит от Wi-Fi и ограничений фоновой работы Android. На физической паре устройств эта сборка ещё не проверена.
 
-Customise phone status indicators in the top dock. The live view and preview use native-size glyphs. Bluetooth mode adds background BLE traffic and nearby Wi-Fi Direct preparation. LAN transfers can wait up to 25 seconds for reconnection. Android retries notification listener binding after updates when permission is already granted.
+## English
 
-Update both devices. For a manual installation, extract the ZIP, run Nexora-1.3.0.exe alongside Nexora.Radio.dll and install Nexora-1.3.0.apk over the previous app. Android uses the same signing certificate as 1.2.1. Windows binaries have no Authenticode signature.
-
-Android certificate SHA-256 `3eae7509876e2c4325ade2619cc3374c521fe2406ae0e0a6c91253cabe5dd8c2`
+Faster LAN recovery while waiting to send files, PC screen sharing with zoom and touchpad gestures, and clipboard image sharing. Update both devices. Keep the Windows executable and Nexora.Radio.dll together. Install the Android APK over the previous version. Notifications can be visible during screen sharing. Physical device validation is pending.

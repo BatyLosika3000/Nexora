@@ -15,9 +15,18 @@ func (s *Server) kickLANLocked() {
 	}
 	s.lanMu.Lock()
 	defer s.lanMu.Unlock()
-	if s.lanLink != nil && s.lanLink.auth.Load() && !s.radio.fresh(time.Now()) && s.drop == nil && s.upload == nil {
-		s.lanLink.auth.Store(false)
-		s.lanLink.Close()
+	if c := s.lanLink; c != nil && s.drop == nil && s.upload == nil {
+		if !c.auth.Load() {
+			// Shorten the first read only. markAuthenticated restores the idle
+			// timeout under the same server lock. Repeated demand must not extend it.
+			if !c.expedited {
+				c.expedited = true
+				c.SetReadDeadline(time.Now().Add(2400 * time.Millisecond))
+			}
+		} else if !s.radio.fresh(time.Now()) {
+			c.auth.Store(false)
+			c.Close()
+		}
 	}
 	select {
 	case s.lanDemand <- struct{}{}:
@@ -71,11 +80,16 @@ func (s *Server) waitLANRadio(ctx context.Context) error {
 		s.mu.Unlock()
 		return err
 	}
+	s.lanMu.Lock()
+	s.lanWaiters++
+	s.lanMu.Unlock()
+	defer func() { s.lanMu.Lock(); s.lanWaiters--; s.lanMu.Unlock() }()
 	s.kickLANLocked()
+	nextKick := time.Now().Add(600 * time.Millisecond)
 	s.mu.Unlock()
 	wait, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
-	tick := time.NewTicker(100 * time.Millisecond)
+	tick := time.NewTicker(40 * time.Millisecond)
 	defer tick.Stop()
 	for {
 		select {
@@ -89,6 +103,10 @@ func (s *Server) waitLANRadio(ctx context.Context) error {
 		s.mu.Lock()
 		same := s.sameLANLocked(&id)
 		fresh := s.lanRadioReadyLocked()
+		if same && !fresh && time.Now().After(nextKick) {
+			s.kickLANLocked()
+			nextKick = time.Now().Add(600 * time.Millisecond)
+		}
 		s.mu.Unlock()
 		if !same {
 			return fmt.Errorf("%s", localText("Открой Nexora на телефоне и включи автосвязь"))

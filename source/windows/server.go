@@ -11,12 +11,15 @@ import (
 	"io"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
 type Identity struct {
 	Token, Install, Model string
-	LAN                   bool
+	// Local-only, stored with the paired identity inside Windows DPAPI. Never accepted from a packet.
+	RemoteTrust string `json:"remoteTrust,omitempty"`
+	LAN         bool
 }
 
 func generate() Identity {
@@ -35,6 +38,7 @@ type Note struct {
 	received             *receivedPaths
 }
 type packet struct {
+	Remote                                  *remoteRequest
 	IconKey                                 string
 	Commit                                  string
 	Install, Model                          string
@@ -55,6 +59,11 @@ type packet struct {
 	Ack, Result string
 }
 type Server struct {
+	remote              atomic.Pointer[remoteGrant]
+	remoteRevokePending bool
+	remoteSystem        func() remoteNative // initialized locally before serving
+	remoteUpdates       chan struct{}       // coalesced, no UI calls from a session
+
 	phoneNotify       func()
 	lastPhone         phoneSnapshot
 	icons             map[string]string
@@ -63,6 +72,7 @@ type Server struct {
 	lanHint           string
 	lanChanged        chan struct{}
 	lanDemand         chan struct{}
+	lanWaiters        int // guarded by lanMu
 	lanLink           *lanChannel
 	media             mediaSnapshot
 	mediaAt           time.Time
@@ -85,6 +95,7 @@ type Server struct {
 	drop            *dropJob
 	share           func(string)
 	clipboard       func(string)
+	photoReceived   func(string, string)
 	clipIDs         []string
 	upload          *uploadJob
 	uploadResults   map[string]string
@@ -113,6 +124,23 @@ type Server struct {
 func (s *Server) set(id Identity) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.setLocked(id)
+}
+
+// Keep the durable pairing and its in-memory replacement atomic with local
+// consent/revocation. A concurrent emergency stop must never restore old
+// pairing credentials after a successful unpair.
+func (s *Server) replacePairing(id Identity) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.save == nil || !s.save(id) {
+		return false
+	}
+	s.setLocked(id)
+	return true
+}
+func (s *Server) setLocked(id Identity) {
+	s.stopRemote()
 	if s.upload != nil {
 		s.abortUploadLocked(s.upload, "cancelled")
 	}
@@ -138,6 +166,7 @@ func (s *Server) set(id Identity) {
 	s.proximity.reset()
 
 	s.identity = id
+	s.remoteRevokePending = false
 	s.slots = map[string]*slot{}
 	s.ids = nil
 	s.seen = map[string]bool{}
@@ -339,33 +368,11 @@ func (s *Server) session(c io.ReadWriter) {
 	if id.LAN != network {
 		return
 	}
-	g := aead(id)
-	for {
-		challenge := make([]byte, 32)
-		rand.Read(challenge)
-		if _, err := c.Write(challenge); err != nil {
-			return
-		}
-		var size uint32
-		if binary.Read(c, binary.BigEndian, &size) != nil || size < 28 || size > 32768 {
-			return
-		}
-		frame := make([]byte, size)
-		if _, err := io.ReadFull(c, frame); err != nil {
-			return
-		}
-		plain, err := g.Open(nil, frame[:12], frame[12:], append([]byte{1}, challenge...))
-		if err != nil {
-			return
-		}
-		var p packet
-		if json.Unmarshal(plain, &p) != nil {
-			return
-		}
+	serveFrames(c, id, func(p packet) map[string]string {
 		s.mu.Lock()
 		if id.Token != s.identity.Token || id.LAN != s.identity.LAN || !s.authorize(p) {
 			s.mu.Unlock()
-			return
+			return nil
 		}
 		if a, ok := c.(interface{ markAuthenticated() }); ok && (!network || p.Radio != nil) {
 			a.markAuthenticated()
@@ -390,11 +397,56 @@ func (s *Server) session(c io.ReadWriter) {
 				p.Radio.DirectSafe = false
 			}
 		}
+		if p.Remote != nil {
+			current := s.identity
+			s.mu.Unlock()
+			g := s.remoteForRequest(current, p.Install, p.Remote.Op)
+			peer := ""
+			if channel, ok := c.(*lanChannel); ok {
+				if addr, ok := channel.RemoteAddr().(*net.TCPAddr); ok {
+					peer = addr.IP.String()
+				}
+			}
+			return g.handshake(current, p.Install, peer, *p.Remote)
+		}
 		result := s.process(p)
 		if result != nil && s.pc != "" {
 			result["PC"] = s.pc
 		}
 		s.mu.Unlock()
+		return result
+	})
+}
+
+// Both transports share the frame limits, fresh challenges and authenticated replies.
+func serveFrames(c io.ReadWriter, id Identity, handle func(packet) map[string]string) {
+	serveBoundedFrames(c, id, handle, 32768)
+}
+func serveBoundedFrames(c io.ReadWriter, id Identity, handle func(packet) map[string]string, maxReply int) {
+	g := aead(id)
+	for {
+		challenge := make([]byte, 32)
+		rand.Read(challenge)
+		if _, err := c.Write(challenge); err != nil {
+			return
+		}
+		var size uint32
+		if binary.Read(c, binary.BigEndian, &size) != nil || size < 28 || size > 32768 {
+			return
+		}
+		frame := make([]byte, size)
+		if _, err := io.ReadFull(c, frame); err != nil {
+			return
+		}
+		plain, err := g.Open(nil, frame[:12], frame[12:], append([]byte{1}, challenge...))
+		if err != nil {
+			return
+		}
+		var p packet
+		if json.Unmarshal(plain, &p) != nil {
+			return
+		}
+		result := handle(p)
 		if result == nil {
 			return
 		}
@@ -406,7 +458,7 @@ func (s *Server) session(c io.ReadWriter) {
 			return
 		}
 		out := g.Seal(prefix, nonce, data, append(append([]byte{2}, challenge...), frame[:12]...))
-		if len(out)-4 > 32768 {
+		if len(out)-4 > maxReply {
 			return
 		}
 		binary.BigEndian.PutUint32(out, uint32(len(out)-4))

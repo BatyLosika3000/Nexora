@@ -25,11 +25,11 @@ final class Link {
  static synchronized void end(){close(socket);socket=null;peer=null;LanLink.end();}
  static synchronized JSONObject exchange(String[] p,JSONObject payload)throws Exception{
  byte[] json=Personal.identify(payload);
- if(p.length==3&&"PBL1".equals(p[0]))return LanLink.exchange(p,json);
+ if(p.length==3&&"PBL1".equals(p[0]))return LanLink.exchange(p,json,payload.has("Radio"));
   Hotspot h=Hotspot.instance;
   BleData ble=h!=null&&h.live&&String.join("|",p).equals(h.pair)&&h.pair.equals(PairStore.get())?h.proximity.wake.data:null;
   boolean beacon=payload.has("Radio");
-  boolean allow=payload.has("App")||payload.has("IDs")||payload.has("Ack")||payload.has("CloseBatch")||payload.has("LinkShare")||payload.has("ClipboardID")||beacon&&h!=null&&!h.transfer&&!h.preparing&&!Upload.busy.get();
+  boolean allow=payload.has("Remote")||payload.has("App")||payload.has("IDs")||payload.has("Ack")||payload.has("CloseBatch")||payload.has("LinkShare")||payload.has("ClipboardID")||beacon&&h!=null&&!h.transfer&&!h.preparing&&!Upload.busy.get();
   if(ble!=null&&allow&&ble.fits(json.length)){
    try{
     JSONObject reply=ble.exchange(p,json);

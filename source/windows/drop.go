@@ -19,6 +19,7 @@ import (
 )
 
 type DropOffer struct {
+	ClipPhoto                                          bool `json:",omitempty"`
 	LANOnly                                            bool `json:",omitempty"`
 	ReverseOnly                                        bool `json:",omitempty"`
 	ReverseUpload                                      bool `json:",omitempty"`
@@ -381,6 +382,15 @@ func (s *Server) sendRoutedFile(parent context.Context, path, ips, routes string
 		return fmt.Errorf("%s", localText("Выбери обычный файл"))
 	}
 	n := info.Size()
+	// Begin reconnecting before reading a large file. No metadata leaves the PC
+	// until the original pairing is authenticated and the digest is complete.
+	if id.LAN {
+		s.mu.Lock()
+		if s.sameLANLocked(id) && !s.lanRadioReadyLocked() {
+			s.kickLANLocked()
+		}
+		s.mu.Unlock()
+	}
 	digest, e := hashSource(parent, f, n, report)
 	if e != nil {
 		return e
@@ -388,13 +398,21 @@ func (s *Server) sendRoutedFile(parent context.Context, path, ips, routes string
 	if after, err := f.Stat(); err != nil || after.Size() != n || !after.ModTime().Equal(info.ModTime()) {
 		return fmt.Errorf("%s", localText("Файл изменился во время подготовки"))
 	}
+	tr.log(localText("Файл прочитан · SHA-256 готов"))
 	if s.lanNeedsRecovery() {
+		tr.log(localText("Восстановление защищённого канала LAN"))
 		report(localText("Восстанавливаю локальную связь с телефоном…"))
 	}
 	if e := s.waitLANRadio(parent); e != nil {
 		return e
 	}
-	s.refreshFileRadio(parent)
+	if id.LAN {
+		tr.log(localText("Защищённый канал LAN готов"))
+	} else {
+		tr.log(localText("Проверка маршрута телефона"))
+		s.refreshFileRadio(parent, ips)
+		tr.log(localText("Проверка маршрута завершена"))
+	}
 	if parent.Err() != nil {
 		return parent.Err()
 	}
@@ -407,10 +425,8 @@ func (s *Server) sendRoutedFile(parent context.Context, path, ips, routes string
 	if b.LAN {
 		cfg, invite, e = makeTransferTLS()
 	} else {
-		var unused net.Listener
-		l, unused, invite, e = makeListeners(&cfg)
+		l, invite, e = makeFileListener(&cfg)
 		if e == nil {
-			unused.Close()
 			defer l.Close()
 			port = l.Addr().(*net.TCPAddr).Port
 		}
@@ -419,10 +435,12 @@ func (s *Server) sendRoutedFile(parent context.Context, path, ips, routes string
 		return e
 	}
 	parts := strings.Split(invite, "|")
-	warm := warmReady != nil && warmReady() && prewarmRouteReason(b, ips, routes, physicalWiFiSource, localWiFiSource) == ""
-	near := online && s.nearbyDirect(b, ips, routes)
-	fast := online && !preferLAN(b, ips, physicalWiFiSource) && (near || warm || (routes != "" && b.MobileOnly)) && preferPrepared(b, routes, localWiFiSource)
-	j, e := s.prepareDropForLAN(DropOffer{Kind: "file", WiFiRoutes: routes, Confirm: true, Name: fileName(info.Name()), Size: n, SHA256: digest, Pin: parts[1], Token: parts[2], Addresses: ips, Port: port, ReverseOnly: b.LAN}, f, allowBT, fast, id)
+	tr.log(localText("Подготовлены параметры TLS"))
+	shared := b.LAN || preferLAN(b, ips, physicalWiFiSource)
+	warm := !shared && warmReady != nil && warmReady() && prewarmRouteReason(b, ips, routes, physicalWiFiSource, localWiFiSource) == ""
+	near := !shared && online && s.nearbyDirect(b, ips, routes)
+	fast := online && !shared && (near || warm || (routes != "" && b.MobileOnly)) && preferPrepared(b, routes, localWiFiSource)
+	j, e := s.prepareDropForLAN(DropOffer{Kind: "file", ClipPhoto: parent.Value(photoFlag{}) == true, WiFiRoutes: routes, Confirm: true, Name: fileName(info.Name()), Size: n, SHA256: digest, Pin: parts[1], Token: parts[2], Addresses: ips, Port: port, ReverseOnly: b.LAN}, f, allowBT, fast, id)
 	if e != nil {
 		return e
 	}
@@ -444,6 +462,8 @@ func (s *Server) sendRoutedFile(parent context.Context, path, ips, routes string
 			} else {
 				tr.log(localText("Мобильная сеть телефона · сразу запускаю Direct"))
 			}
+		} else if lanOnly {
+			tr.log(localText("Прямое подключение по локальной сети"))
 		} else if routes != "" {
 			tr.log(localText("Проверяю, служит ли телефон шлюзом Wi-Fi"))
 		} else {

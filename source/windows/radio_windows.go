@@ -58,7 +58,7 @@ func loadRadio() (radioAPI, error) {
 		file := os.NewFile(uintptr(fileHandle), path)
 		defer file.Close()
 		hash := sha256.New()
-		// The native module is under 1 MiB; refuse unexpectedly large input.
+		// Refuse unexpectedly large native modules.
 		size, err := io.Copy(hash, io.LimitReader(file, 16<<20))
 		if err != nil || size == 16<<20 || hex.EncodeToString(hash.Sum(nil)) != radioDLLSHA256 {
 			radioLoadErr = fmt.Errorf("%s", localText("Nexora.Radio.dll: контрольная сумма не совпадает. Используй EXE и DLL из одного архива"))

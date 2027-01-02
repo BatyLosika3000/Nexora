@@ -7,6 +7,11 @@ public final class CameraFlightTest {
   CameraFlight f=new CameraFlight();
   for(float scale:new float[]{.5f,1f,1.4f})for(float x:new float[]{-80,158,425}){
    float cx=158+(x-158)/scale,cy=-27/scale,r=15/scale;
+   float ox=CameraFlight.originX(cx),oy=CameraFlight.originY(cy,r);
+   f.sample(0,ox,oy,r,23);
+   check(f.x-f.halfWidth>=0&&f.x+f.halfWidth<=316&&f.y>=f.halfHeight);
+   f.sample(.9999f,ox,oy,r,23);float x0=f.x,y0=f.y;
+   f.sample(1,ox,oy,r,23);check(near(x0,f.x)&&near(y0,f.y));
    f.sample(0,cx,cy,r,23);
    check(near(f.x,cx)&&near(f.y,cy)&&f.ink==0&&f.alpha==0&&near(f.halfWidth,f.halfHeight));
    for(int i=1;i<=200;i++){

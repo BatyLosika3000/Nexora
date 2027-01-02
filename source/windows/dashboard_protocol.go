@@ -25,8 +25,12 @@ type dashboardMessage struct {
 	Reply    json.RawMessage `json:"reply,omitempty"`
 }
 
-// Only one close request can be pending. Exit after the parent has handled
-// dashboard_hidden, or after the bounded transport request has failed.
+// X/Alt+F4 closes the dashboard child, not the synchronization worker.
+// Give the worker a brief chance to acknowledge the close (for immediate reopen),
+// but never tie the close deadline to its serial RPC queue or to a modal dialog.
+// The worker also cleans up preview state when the child process exits.
+const dashboardCloseGrace = 500 * time.Millisecond
+
 type dashboardCloser struct {
 	requested atomic.Bool
 	quitting  atomic.Bool
@@ -36,7 +40,12 @@ func (c *dashboardCloser) request(notify, quit func()) {
 	if !c.requested.CompareAndSwap(false, true) {
 		return
 	}
-	go func() { notify(); c.quit(quit) }()
+	fallback := time.AfterFunc(dashboardCloseGrace, func() { c.quit(quit) })
+	go func() {
+		notify()
+		fallback.Stop()
+		c.quit(quit)
+	}()
 }
 
 func (c *dashboardCloser) quit(quit func()) {

@@ -211,13 +211,14 @@ public class Main extends Activity {
  status=ui.text(box,"",14,ui.MUTED);
  hot=ui.text(box,"",14,ui.ACCENT);
  updateHome=ui.action(box,"",true,v->AndroidUpdates.prompt(this));
+ ui.action(box,Lang.english()?"PC screen":"Экран ПК",false,v->startActivity(new Intent(this,RemoteApps.class)));
  section(Lang.t("Передача"));
  label(Lang.t("Перетащи файл или вкладку к верхнему краю экрана ПК. Файлы сохраняются в Download/PhoneBridge."),15);
  ui.action(box,Lang.t("Полученные файлы и ссылки"),true,v->startActivity(new Intent(this,InboxActivity.class)));
  button(Lang.t("Открыть папку"),v->CameraDrop.openFolder(this));
  section(Lang.t("Буфер обмена"));
- button(Lang.t("Отправить текст из буфера"),v->ClipboardBridge.sendFromClipboard(this));
- receivedClipboard=ui.action(box,Lang.t("Скопировать текст с ПК"),false,v->ClipboardBridge.copy(this,true));
+ button(Lang.english()?"Send clipboard · text or photo":"Из буфера на ПК · текст или фото",v->ClipboardBridge.sendFromClipboard(this));
+ receivedClipboard=ui.action(box,Lang.english()?"Copy from PC":"Скопировать с ПК",false,v->ClipboardBridge.copy(this,true));
  label(Lang.t("Используй системное меню «Поделиться» для файлов и текста. Полученный текст доступен в обычном поле ввода и Gboard."),14);
  section(Lang.t("Связь с ПК"));
  lanAddress=label("",15);lanAddress.setVisibility(View.GONE);
@@ -225,7 +226,7 @@ public class Main extends Activity {
  button(Lang.t("Подключение и разрешения"),v->{p.edit().remove("miuiReviewed").apply();beginSetup();});
  createPage(frame,2);
  section(Lang.t("Устройства"));
- String version="1.3.0";
+ String version="1.4.0";
  try{version=getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(android.content.pm.PackageManager.NameNotFoundException ignored){}
  label(Build.MODEL+"  ·  Android "+Build.VERSION.RELEASE+"\nNexora "+version,15);
  Button forget=ui.action(box,Lang.t("Забыть компьютер"),false,v->new AlertDialog.Builder(this).setTitle(Lang.t("Отключить компьютер?")).setMessage(Lang.t("Для новой привязки понадобится QR-код.")).setNegativeButton(Lang.t("Отмена"),null).setPositiveButton(Lang.t("Забыть"),(d,w)->{

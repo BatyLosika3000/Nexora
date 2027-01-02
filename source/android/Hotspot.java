@@ -219,7 +219,7 @@ public final class Hotspot extends Service {
    if(!PairStore.lan())direct.update(r);
    DropInbox.receive(this,pair,r,session);
    failures=0;nextAttempt=0;
-  }catch(Exception ignored){bleReady=false;eventRadio=false;lanEvents=false;eco=false;Relay.radioHint(getApplicationContext(),"",false,false);nextAttempt=SystemClock.elapsedRealtime()+RadioTiming.backoff(failures++);}
+  }catch(Exception ignored){bleReady=false;eventRadio=false;lanEvents=false;eco=false;Relay.radioHint(getApplicationContext(),"",false,false);nextAttempt=SystemClock.elapsedRealtime()+RadioTiming.retry(failures++,PairStore.lan());}
  }
  volatile long localAt;String localIPs="";boolean localKnown;
  void localAddresses(JSONObject b)throws Exception{

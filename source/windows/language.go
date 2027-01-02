@@ -13,9 +13,16 @@ func localText(ru string) string {
 }
 
 var englishStrings = map[string]string{
-	"Графика верхней панели…":              "Top panel graphics…",
-	"Верхняя панель недоступна":            "Top panel is unavailable",
-	"Не удалось переключить режим графики": "Could not switch graphics mode",
+	"Файл прочитан · SHA-256 готов":         "File read · SHA-256 ready",
+	"Восстановление защищённого канала LAN": "Reconnecting the secure LAN link",
+	"Защищённый канал LAN готов":            "Secure LAN link ready",
+	"Проверка маршрута телефона":            "Checking phone route",
+	"Проверка маршрута завершена":           "Phone route checked",
+	"Подготовлены параметры TLS":            "TLS transfer configuration ready",
+	"Прямое подключение по локальной сети":  "Direct local network connection",
+	"Графика верхней панели…":               "Top panel graphics…",
+	"Верхняя панель недоступна":             "Top panel is unavailable",
+	"Не удалось переключить режим графики":  "Could not switch graphics mode",
 	"Не удалось открыть Nexora. Проверь Microsoft Edge WebView2 Runtime и щёлкни по значку Nexora в трее, чтобы повторить запуск.": "Could not open Nexora. Check Microsoft Edge WebView2 Runtime and click the Nexora tray icon to retry.",
 	"Сохранено": "Saved",
 	"Связь сброшена. Подключи телефон снова.":    "Pairing reset. Pair your phone again.",
@@ -553,5 +560,5 @@ var englishStrings = map[string]string{
 	"Текст в буфер телефона":                  "Text to phone clipboard",
 	"Не удалось передать":                     "Transfer failed",
 	"Очередь остановлена":                     "Queue stopped",
-	"  Версия 1.3.0":                          "  Version 1.3.0",
+	"  Версия 1.4.0":                   "  Version 1.4.0",
 }

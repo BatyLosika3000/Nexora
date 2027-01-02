@@ -19,7 +19,7 @@ const legacyAppBinary = "PhoneBridge.exe"
 const radioBinary = "Nexora.Radio.dll"
 const extensionDir = "extension"
 
-var browserFiles = []string{"worker.js", "handoff.js", "card.js", "manifest.json", "_locales/ru/messages.json", "_locales/en/messages.json"}
+var browserFiles = []string{"worker.js", "remote.js", "handoff.js", "card.js", "manifest.json", "_locales/ru/messages.json", "_locales/en/messages.json"}
 
 // The extension path stays constant between releases and is independent of
 // the download/extraction folder. Repair missing or outdated bundled files.

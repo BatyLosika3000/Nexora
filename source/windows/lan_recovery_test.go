@@ -288,3 +288,27 @@ func TestLANRejectModeSwitchBeforeOffer(t *testing.T) {
 		t.Fatal("cross-mode offer")
 	}
 }
+
+func TestLANRecoveryRetriesAfterLostDemand(t *testing.T) {
+	s, _ := staleLAN(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	result := make(chan error, 1)
+	go func() { result <- s.waitLANRadio(ctx) }()
+	for i := 0; i < 2; i++ {
+		select {
+		case <-s.lanDemand:
+		case <-time.After(1100 * time.Millisecond):
+			t.Fatal("worker still backing off", i)
+		}
+	}
+	cancel()
+	if err := <-result; err != context.Canceled {
+		t.Fatal(err)
+	}
+	s.lanMu.Lock()
+	defer s.lanMu.Unlock()
+	if s.lanWaiters != 0 {
+		t.Fatal("fast retry leaked into standby")
+	}
+}

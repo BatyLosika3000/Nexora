@@ -154,7 +154,9 @@ func testLANReverseDownload(t *testing.T, recoverStale bool) {
 		}
 		return (&net.Dialer{}).DialContext(ctx, "tcp4", l.Addr().String())
 	}
-	data := []byte("outbound-only transfer")
+	// Match the size of the 0.49 MiB diagnostics file.
+	data := bytes.Repeat([]byte("NexoraTest"), 51200)
+	started := time.Now()
 	path := filepath.Join(t.TempDir(), "file.txt")
 	if e = os.WriteFile(path, data, 0600); e != nil {
 		t.Fatal(e)
@@ -182,6 +184,7 @@ func testLANReverseDownload(t *testing.T, recoverStale bool) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+	t.Logf("file bytes=%d, time to offer %s", len(data), time.Since(started))
 	if o.ID == "" || !o.ReverseOnly || o.Port != 0 || o.Bluetooth {
 		t.Fatal("not reverse-only", o)
 	}
@@ -235,4 +238,11 @@ func testLANReverseDownload(t *testing.T, recoverStale bool) {
 	case <-time.After(4 * time.Second):
 		t.Fatal("no completion")
 	}
+	trace := s.diagnostics()
+	for _, stage := range []string{"SHA-256", "TLS"} {
+		if !strings.Contains(trace, stage) {
+			t.Fatal("missing diagnostic stage", stage)
+		}
+	}
+	t.Logf("transfer through local TLS test peer %s", time.Since(started))
 }

@@ -25,7 +25,7 @@ import (
 
 // Both the repository identity and the release channel are part of the trust
 // policy. A moved or re-created repository requires a new manual build.
-const appVersion = "1.3.0"
+const appVersion = "1.4.0"
 const updateRepo = "BatyLosika3000/Nexora"
 const updateRepoID int64 = 1514643169
 const updateAPI = "https://api.github.com/repos/" + updateRepo

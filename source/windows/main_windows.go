@@ -52,7 +52,7 @@ func main() {
 				message = err.Error()
 				flags = 16
 			}
-			title, _ := windows.UTF16PtrFromString("Nexora 1.3.0 — WinRT")
+			title, _ := windows.UTF16PtrFromString("Nexora 1.4.0 — WinRT")
 			body, _ := windows.UTF16PtrFromString(message)
 			windows.MessageBox(0, body, title, flags)
 			if err != nil {
@@ -103,7 +103,8 @@ func main() {
 	if e = os.MkdirAll(filepath.Dir(path), 0700); e != nil {
 		panic(e)
 	}
-	s := &Server{}
+	s := &Server{remoteUpdates: make(chan struct{}, 1)}
+	s.remoteSystem = s.platformRemote
 	if b, e := os.ReadFile(filepath.Join(filepath.Dir(path), "lan-phone.txt")); e == nil {
 		s.setLANHint(string(b))
 	}
@@ -123,10 +124,9 @@ func main() {
 		s.setLANHint("")
 		_ = os.Remove(filepath.Join(filepath.Dir(path), "lan-phone.txt"))
 		id := generate()
-		if !s.save(id) {
+		if !s.replacePairing(id) {
 			panic(localText("Не удалось записать ключ"))
 		}
-		s.set(id)
 	}
 	if b, e := os.ReadFile(path); os.IsNotExist(e) {
 		reset()

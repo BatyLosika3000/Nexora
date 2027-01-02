@@ -77,6 +77,15 @@ final class LanLink {
   if(privateIP(oldPC)){InetAddress host=InetAddress.getByName(oldPC);for(Path path:routes)if(path.contains(host))return path;}
   return routes.get(0);
  }
+ // The endpoint guard serializes changes. Never call this before the
+ // reverse handshake has authenticated a private on-link peer.
+ static boolean replaceAuthenticated(java.util.concurrent.ArrayBlockingQueue<Socket> pending,Socket next,Socket previous){
+  Socket stale=pending.poll();
+  if(stale!=null&&stale!=next)try{stale.close();}catch(IOException ignored){}
+  if(!pending.offer(next)){try{next.close();}catch(IOException ignored){}return false;}
+  if(previous!=null&&previous!=next)try{previous.close();}catch(IOException ignored){}
+  return true;
+ }
  static final class Endpoint implements Closeable {
   final LanPulse pulse=new LanPulse();
   final Path path;final byte[] key;final ServerSocket tcp;volatile DatagramSocket udp;volatile boolean closed;
@@ -112,8 +121,13 @@ final class LanLink {
    while(!closed){
     try{
      Socket raw=authenticate();
-     if(closed||!pending.offer(raw)){raw.close();continue;}
-     if(closed&&pending.remove(raw)){raw.close();continue;}
+     // authenticate() has verified the paired PC on this exact Wi-Fi.
+     // A new connection supersedes a half-open old one. Wake a blocked
+     // frame read immediately and never leave a stale pending socket ahead.
+     synchronized(guard){
+      if(closed){raw.close();continue;}
+      if(!replaceAuthenticated(pending,raw,endpoint==this?socket:null))continue;
+     }
      Hotspot h=Hotspot.instance;if(h!=null)h.signal(true);
     }catch(Exception ignored){}
    }
@@ -138,7 +152,7 @@ final class LanLink {
   public void close(){closed=true;try{tcp.close();}catch(IOException ignored){}DatagramSocket u=udp;if(u!=null)u.close();Socket pendingSocket;while((pendingSocket=pending.poll())!=null)try{pendingSocket.close();}catch(IOException ignored){}}
  }
  static boolean allowed(String[] p){return PairStore.lan()&&PairStore.get().equals(String.join("|",p))&&Personal.prefs.getBoolean("automatic",false);}
- static JSONObject exchange(String[] p,byte[] json)throws Exception{
+ static JSONObject exchange(String[] p,byte[] json,boolean radio)throws Exception{
   if(!allowed(p))throw new IOException("LAN disabled");
   String next=p[2];if(!next.equals(peer)){end();peer=next;}
   try{
@@ -153,8 +167,16 @@ final class LanLink {
    }
    if(!cached)routeUntil=now+5000;
    }
-   if(socket==null||socket.isClosed()){Socket accepted=current.accept();synchronized(guard){if(endpoint!=current||!allowed(p)){accepted.close();throw new IOException("LAN stopped");}socket=accepted;}}
-   final Socket c=socket;java.util.concurrent.ScheduledFuture<?> watchdog=Link.watchdog.schedule(()->{try{c.close();}catch(IOException ignored){}},12,java.util.concurrent.TimeUnit.SECONDS);
+   if(socket==null||socket.isClosed()||!current.pending.isEmpty()){
+    Socket accepted=current.accept();
+    synchronized(guard){
+     if(endpoint!=current||!allowed(p)){accepted.close();throw new IOException("LAN stopped");}
+     Socket newer=current.pending.poll();
+     if(newer!=null){try{accepted.close();}catch(IOException ignored){}accepted=newer;}
+     socket=accepted;
+    }
+   }
+   final Socket c=socket;c.setSoTimeout(radio?2500:10000);java.util.concurrent.ScheduledFuture<?> watchdog=Link.watchdog.schedule(()->{try{c.close();}catch(IOException ignored){}},radio?4:12,java.util.concurrent.TimeUnit.SECONDS);
    JSONObject result;try{result=Link.frame(p,json,new DataInputStream(c.getInputStream()),new DataOutputStream(c.getOutputStream()));}finally{watchdog.cancel(false);}
    if(result==null)throw new IOException("LAN authentication");
    synchronized(guard){if(endpoint!=current||!allowed(p))throw new IOException("LAN stopped");lastHost=c.getInetAddress().getHostAddress();lastOK=SystemClock.elapsedRealtime();}return result;

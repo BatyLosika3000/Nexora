@@ -63,7 +63,7 @@ func TestReleaseMoveAndUpdate(t *testing.T) {
 	check(app, "v2")
 	check(settings, "mysettings")
 	check(pairing, "pair")
-	for _, name := range []string{"manifest.json", "card.js", "handoff.js", "worker.js", "_locales/ru/messages.json", "_locales/en/messages.json"} {
+	for _, name := range []string{"manifest.json", "card.js", "handoff.js", "remote.js", "worker.js", "_locales/ru/messages.json", "_locales/en/messages.json"} {
 		data, err := browserBundle.ReadFile("browser-extension/" + name)
 		if err != nil {
 			t.Fatal(err)

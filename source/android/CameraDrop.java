@@ -376,32 +376,31 @@ final class CameraDrop extends View {
    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN|WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
    PixelFormat.TRANSLUCENT);
-  final int screenWidth=getResources().getDisplayMetrics().widthPixels;
   final int width=Math.round(DockArt.width(1)*cardScale),height=Math.round(DockArt.height(1)*cardScale);
   final int top=Math.max(statusBarBottom,cy+radius)+dp(style.n("offset",10));
-  final float cameraX=screenWidth/2f+cx+centre-params.width/2f;
-  boolean settled;
-  Banner(Context c){super(c);setLayerType(LAYER_TYPE_SOFTWARE,null);}
-  void position(boolean finalFrame){
-   settled=finalFrame;
+  final float cameraX=width/2f+cx+centre-params.width/2f;
+  Banner(Context c){
+   super(c);
+   // One small surface with the final bounds throughout both animations.
+   // Changing x/y and the buffer size on the last frame races the compositor.
    layout.gravity=Gravity.TOP|Gravity.CENTER_HORIZONTAL;
-   layout.width=settled?width:screenWidth;
-   layout.height=settled?height:height+top;
-   layout.y=settled?top:0;
-   // The animation surface cannot intercept a touch outside the card.
-   if(settled)layout.flags&=~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+   layout.width=width;layout.height=height;layout.y=top;layout.windowAnimations=0;
+   layout.flags|=WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+  }
+  void position(boolean finalFrame){
+   int prior=layout.flags;
+   if(finalFrame)layout.flags&=~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
    else layout.flags|=WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
-   if(isAttachedToWindow())try{wm.updateViewLayout(this,layout);invalidate();}catch(RuntimeException ex){removeBanner();}
+   if(prior!=layout.flags&&isAttachedToWindow())try{wm.updateViewLayout(this,layout);}catch(RuntimeException ex){removeBanner();}
   }
   protected void onDraw(Canvas c){
    float t=Math.max(0,Math.min(1,expansion));
    if(t<=0)return;
    c.save();
-   if(!settled)c.translate((screenWidth-width)/2f,top);
    c.scale(cardScale,cardScale);
    String title=id.startsWith("preview-")?Lang.t("Предпросмотр"):linkItem?Lang.t("Ссылка получена"):Lang.t("Файл получен");
    String line=id.startsWith("preview-")?Lang.t("Открыть папку PhoneBridge"):name;
-   art.notice(c,style,title,style.on("private",false)?"Nexora":line,t,(cameraX-(screenWidth-width)/2f)/cardScale,(cy-top)/cardScale,radius/cardScale);c.restore();
+   art.notice(c,style,title,style.on("private",false)?"Nexora":line,t,CameraFlight.originX(cameraX/cardScale),CameraFlight.originY((cy-top)/cardScale,radius/cardScale),radius/cardScale);c.restore();
   }
  }
  static void backgroundSettings(Activity a){
