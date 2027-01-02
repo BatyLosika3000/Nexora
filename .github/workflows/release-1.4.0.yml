@@ -1,0 +1,22 @@
+name: Publish Nexora 1.4.0
+on:
+  push:
+    branches: [release-assets-1.4.0]
+permissions:
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'BatyLosika3000/Nexora' && github.ref == 'refs/heads/release-assets-1.4.0'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify and publish the two release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          echo '486fb113ba2d991d6a50e72887221168e6be56ba0ea992ee03b669dbe3e12f5e  Nexora-1.4.0-Windows.zip' | sha256sum -c -
+          echo 'bec068615cb350994a9e7fe52d57b18f4f4deebacc34ee8d7310cd7f245b4e01  Nexora-1.4.0.apk' | sha256sum -c -
+          gh release create v1.4.0 Nexora-1.4.0-Windows.zip Nexora-1.4.0.apk --target 6efbc5d518ec6582e901fc6e4b9274b6e9b8965c --title "Nexora 1.4.0" --notes-file RELEASE-NOTES.md --latest
